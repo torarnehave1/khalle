@@ -104,6 +104,7 @@ import CastModal from './components/CastModal';
 import TransitionModal from './components/TransitionModal';
 import VideoBridgeModal, { videoShape } from './components/VideoBridgeModal';
 import type { PickedAlbumVideo } from './components/AlbumPicker';
+import { downloadAlbumFile, FileTooLargeError } from './api/albums';
 import { generateTransition } from './api/transition';
 import {
   BellyEmblemModal,
@@ -1192,16 +1193,14 @@ export default function App() {
 
   const handleStoryFromAlbumVideos = async (first: PickedAlbumVideo, last: PickedAlbumVideo) => {
     const download = async (v: PickedAlbumVideo) => {
-      let res: Response;
+      let blob: Blob;
       try {
-        res = await fetch(v.url);
+        blob = await downloadAlbumFile(v.url, MAX_CLIP_BYTES);
       } catch (e: any) {
+        if (e instanceof FileTooLargeError) {
+          throw new Error(`"${v.name}" is over 95 MB. Your account keeps clips up to 95 MB, so it can't be a scene.`);
+        }
         throw new Error(`"${v.name}" could not be downloaded: ${e?.message || e}`);
-      }
-      if (!res.ok) throw new Error(`"${v.name}" could not be downloaded (HTTP ${res.status}).`);
-      const blob = await res.blob();
-      if (blob.size > MAX_CLIP_BYTES) {
-        throw new Error(`"${v.name}" is ${Math.round(blob.size / 1048576)} MB. Your account keeps clips up to 95 MB, so it can't be a scene.`);
       }
       return URL.createObjectURL(blob);
     };

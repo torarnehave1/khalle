@@ -93,6 +93,57 @@ const blobToDataUrl = (blob: Blob) =>
     r.readAsDataURL(blob);
   });
 
+const PIECE = 4 * 1024 * 1024;
+const PIECE_TRIES = 4;
+
+/** Thrown when a file grows past `maxBytes` while downloading; `bytes` is how far it got. */
+export class FileTooLargeError extends Error {
+  bytes: number;
+  constructor(bytes: number) {
+    super(`larger than allowed (${Math.round(bytes / 1048576)} MB so far)`);
+    this.bytes = bytes;
+  }
+}
+
+/**
+ * An album file (imgix) in 4 MB Range pieces, each retried on its own. One long download of a
+ * large video (a screen recording is often 50-100 MB) gets cut off mid-body in some Chromium
+ * builds and shows up as "Failed to fetch"; short ranged requests arrive whole (same fix as
+ * vegvisr-chat 66e79b4). A host that ignores Range answers 200 with the whole file. Stops with
+ * FileTooLargeError as soon as the file passes `maxBytes`.
+ */
+export async function downloadAlbumFile(url: string, maxBytes = Infinity): Promise<Blob> {
+  const parts: Blob[] = [];
+  let type = '';
+  let start = 0;
+  for (;;) {
+    let piece: Blob | null = null;
+    let whole = false;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < PIECE_TRIES && !piece; attempt++) {
+      try {
+        const res = await fetch(url, { headers: { Range: `bytes=${start}-${start + PIECE - 1}` } });
+        if (res.status === 416) return new Blob(parts, { type });
+        if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        whole = res.status === 200;
+        type = type || (res.headers.get('content-type') || '').split(';')[0].trim();
+        piece = await res.blob();
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (!piece) throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    if (whole) {
+      if (piece.size > maxBytes) throw new FileTooLargeError(piece.size);
+      return new Blob([piece], { type: type || piece.type });
+    }
+    parts.push(piece);
+    start += piece.size;
+    if (start > maxBytes) throw new FileTooLargeError(start);
+    if (piece.size < PIECE) return new Blob(parts, { type });
+  }
+}
+
 export async function albumPictureAsDataUrl(url: string): Promise<string> {
   const res = await fetchRemoteImage(url, 30000);
   return pictureOnWhite(await blobToDataUrl(await res.blob()));
