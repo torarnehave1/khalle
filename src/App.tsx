@@ -102,6 +102,8 @@ import SceneEditBar from './components/SceneEditBar';
 import AppLogo from './components/AppLogo';
 import CastModal from './components/CastModal';
 import TransitionModal from './components/TransitionModal';
+import VideoBridgeModal, { videoShape } from './components/VideoBridgeModal';
+import type { PickedAlbumVideo } from './components/AlbumPicker';
 import { generateTransition } from './api/transition';
 import {
   BellyEmblemModal,
@@ -1181,6 +1183,72 @@ export default function App() {
       setCompareMode('video');
     };
     tempVideo.src = videoBlobUrl;
+  };
+
+  // "New story from my videos": two album videos become Scene 1 and the last scene of a new story.
+  const [showVideoBridge, setShowVideoBridge] = useState(false);
+  /** Largest clip the account keeps (gemini-worker /v1/stories/files). */
+  const MAX_CLIP_BYTES = 95 * 1024 * 1024;
+
+  const handleStoryFromAlbumVideos = async (first: PickedAlbumVideo, last: PickedAlbumVideo) => {
+    const download = async (v: PickedAlbumVideo) => {
+      let res: Response;
+      try {
+        res = await fetch(v.url);
+      } catch (e: any) {
+        throw new Error(`"${v.name}" could not be downloaded: ${e?.message || e}`);
+      }
+      if (!res.ok) throw new Error(`"${v.name}" could not be downloaded (HTTP ${res.status}).`);
+      const blob = await res.blob();
+      if (blob.size > MAX_CLIP_BYTES) {
+        throw new Error(`"${v.name}" is ${Math.round(blob.size / 1048576)} MB. Your account keeps clips up to 95 MB, so it can't be a scene.`);
+      }
+      return URL.createObjectURL(blob);
+    };
+    const [firstUrl, lastUrl] = await Promise.all([download(first), download(last)]);
+    const storyId = `story-${Date.now()}`;
+    const aspectRatio = videoShape(first);
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const base = {
+      aspectRatio,
+      timestamp: time,
+      sourceImage: selectedImage,
+      cost: 'From my album (Free)',
+      engine: 'omni' as const,
+      storyId,
+    };
+    // A moment within a frame of the end counts as "the end": the scene plays to its last frame.
+    const stopsBeforeEnd = first.at < first.length - 0.1;
+    const startsAfterStart = last.at > 0.05;
+    const scene1: GeneratedVideo = {
+      ...base,
+      id: `album-scene-${Date.now()}-a`,
+      videoUrl: firstUrl,
+      prompt: `From my album: ${first.name.replace(/\.[^/.]+$/, '')}`,
+      duration: `${Math.round(stopsBeforeEnd ? first.at : first.length) || 1}s`,
+      clipSeconds: first.length,
+      trimEnd: stopsBeforeEnd ? first.at : undefined,
+      sceneNumber: 1,
+    };
+    const scene2: GeneratedVideo = {
+      ...base,
+      id: `album-scene-${Date.now()}-b`,
+      videoUrl: lastUrl,
+      prompt: `From my album: ${last.name.replace(/\.[^/.]+$/, '')}`,
+      duration: `${Math.round(last.length - (startsAfterStart ? last.at : 0)) || 1}s`,
+      clipSeconds: last.length,
+      trimStart: startsAfterStart ? last.at : undefined,
+      sceneNumber: 2,
+    };
+    setVideoHistory((prev) => [scene1, scene2, ...prev]);
+    setCurrentVideo(scene1);
+    setCompareMode('video');
+    setShowExtensionDrawer(false);
+    setView('make');
+    setShowVideoBridge(false);
+    // The scene between: last frame Scene 1 plays → first frame the last scene plays (TransitionModal).
+    setTransitionError(null);
+    setTransitionPair({ from: scene1, to: scene2 });
   };
 
   // Move a scene so it lands at `toIndex` (0-based, counted before the move) in its story.
@@ -3757,6 +3825,7 @@ export default function App() {
                 Drag a scene into any story to move it. Hold Alt (Option) while dropping to copy it. On a phone, use the ⋯ button on the scene.
               </p>
             </div>
+            <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => {
@@ -3767,11 +3836,20 @@ export default function App() {
             >
               <PlusCircle className="w-4 h-4 text-emerald-400" /> New story
             </button>
+            <button
+              type="button"
+              onClick={() => setShowVideoBridge(true)}
+              className="min-h-[44px] px-4 rounded-lg border border-slate-700 text-sm font-medium text-slate-200 hover:border-emerald-500 flex items-center gap-1.5 cursor-pointer"
+              title="Pick a first and a last video from your albums; Gemini makes the scene between them"
+            >
+              <Film className="w-4 h-4 text-emerald-400" /> New story from my videos
+            </button>
+            </div>
           </div>
 
           {stories.length === 0 && (
             <p className="text-sm text-slate-400 bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-              No stories yet. Go back, make a scene, and it becomes the first scene of your first story.
+              No stories yet. Go back, make a scene, and it becomes the first scene of your first story. Or use New story from my videos to start from two videos in your albums.
             </p>
           )}
 
@@ -5486,6 +5564,15 @@ export default function App() {
                     <PlusCircle className="w-4 h-4 text-emerald-400" />
                     <span>New story</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowVideoBridge(true)}
+                    className="min-h-[40px] px-3 rounded-lg border border-slate-700 text-sm font-medium text-slate-200 hover:border-emerald-500 flex items-center gap-1.5 cursor-pointer"
+                    title="Pick a first and a last video from your albums; Gemini makes the scene between them"
+                  >
+                    <Film className="w-4 h-4 text-emerald-400" />
+                    <span>New story from my videos</span>
+                  </button>
                 </div>
               </div>
 
@@ -6670,6 +6757,10 @@ export default function App() {
           onClose={() => !isMakingTransition && setTransitionPair(null)}
           onGenerate={(args) => handleCreateTransition(transitionPair.from, transitionPair.to, args)}
         />
+      )}
+
+      {showVideoBridge && (
+        <VideoBridgeModal onClose={() => setShowVideoBridge(false)} onMake={handleStoryFromAlbumVideos} />
       )}
 
       <UploadSceneModal

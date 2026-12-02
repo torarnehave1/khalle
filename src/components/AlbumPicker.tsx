@@ -13,19 +13,39 @@ import {
 
 export type AlbumDestination = { id: string; label: string; hint: string };
 
+/** A video picked as a whole clip (not a frame): where it is, and the moment the user stopped on. */
+export type PickedAlbumVideo = { url: string; name: string; at: number; length: number; width: number; height: number };
+
+/**
+ * Video mode: only videos are shown, and the whole video is handed back with the moment the user
+ * picked (where the scene stops, or where it starts). Used by "New story from my videos".
+ */
+export type AlbumVideoPick = {
+  title: string;
+  hint: string;
+  /** Label before the time under the player, e.g. "Scene 1 stops at". */
+  frameLabel: string;
+  useLabel: string;
+  /** Where the player starts: the first frame, or the last (a scene that stops at the end). */
+  startAt: 'start' | 'end';
+  onPick: (video: PickedAlbumVideo) => void;
+};
+
 type Props = {
   /** What the chosen picture can be used as; the first is chosen unless `initial` says otherwise. */
   destinations: AlbumDestination[];
   initial?: string;
   onClose: () => void;
   /** Gets the picture as a data URL and where it should go. */
-  onUse: (dataUrl: string, destinationId: string) => void;
+  onUse?: (dataUrl: string, destinationId: string) => void;
+  /** Set for video mode (see AlbumVideoPick); `destinations` and `onUse` are then not used. */
+  videoPick?: AlbumVideoPick;
 };
 
 const LAST_ALBUM = 'khalle:lastAlbum';
 
 /** "From my albums": pick a picture from the user's Vegvisr photo albums. */
-export default function AlbumPicker({ destinations, initial, onClose, onUse }: Props) {
+export default function AlbumPicker({ destinations, initial, onClose, onUse, videoPick }: Props) {
   const [albums, setAlbums] = useState<AlbumSummary[] | null>(null);
   const [album, setAlbum] = useState<string>(() => {
     try {
@@ -66,7 +86,7 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
     setPicked(null);
     if (!name) return;
     listAlbumPictures(name)
-      .then(setPictures)
+      .then((list) => setPictures(videoPick ? list.filter((p) => p.isVideo) : list))
       .catch((e) => {
         setPictures([]);
         setError(`The album "${name}" could not be opened: ${e?.message || e}`);
@@ -94,16 +114,28 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
     setBusy('using');
     setError(null);
     try {
-      if (picked.isVideo) {
+      if (videoPick) {
+        const v = frameRef.current;
+        if (!v || !v.videoWidth || !Number.isFinite(v.duration)) throw new Error('the video has not loaded yet');
+        v.pause();
+        videoPick.onPick({
+          url: picked.url,
+          name: picked.key.split('/').pop() || 'video',
+          at: v.currentTime,
+          length: v.duration,
+          width: v.videoWidth,
+          height: v.videoHeight,
+        });
+      } else if (picked.isVideo) {
         const v = frameRef.current;
         if (!v || !v.videoWidth) throw new Error('the video has not loaded yet');
         v.pause();
-        onUse(videoFrameAsDataUrl(v), dest);
+        onUse?.(videoFrameAsDataUrl(v), dest);
       } else {
-        onUse(await albumPictureAsDataUrl(picked.url), dest);
+        onUse?.(await albumPictureAsDataUrl(picked.url), dest);
       }
     } catch (e: any) {
-      setError(`${picked.isVideo ? 'The frame' : 'The picture'} could not be taken: ${e?.message || e}`);
+      setError(`${videoPick ? 'The video' : picked.isVideo ? 'The frame' : 'The picture'} could not be taken: ${e?.message || e}`);
       setBusy('');
     }
   };
@@ -138,9 +170,9 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
       <div role="dialog" aria-modal="true" aria-labelledby="albums-title" className="bg-slate-900 border border-slate-700 rounded-2xl max-w-6xl w-full shadow-2xl flex flex-col max-h-[94vh]">
         <div className="px-5 sm:px-6 py-4 border-b border-slate-800 flex items-start justify-between gap-4">
           <div>
-            <h3 id="albums-title" className="font-semibold text-lg text-white">From my albums</h3>
+            <h3 id="albums-title" className="font-semibold text-lg text-white">{videoPick?.title || 'From my albums'}</h3>
             <p className="text-sm text-slate-400 mt-0.5">
-              Your Vegvisr photo albums. Put photos from the Photos app into an album once, and use them here on any device.
+              {videoPick?.hint || 'Your Vegvisr photo albums. Put photos from the Photos app into an album once, and use them here on any device.'}
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="min-w-[44px] min-h-[44px] rounded-lg border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer">
@@ -174,7 +206,7 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
                 </button>
               ))}
             </div>
-            {album && (
+            {album && !videoPick && (
               <div className="mt-auto pt-3 border-t border-slate-800 flex flex-col gap-2">
                 <button type="button" disabled={!!busy} onClick={() => uploadRef.current?.click()} className="min-h-[40px] px-3 rounded-lg border border-slate-700 text-sm text-slate-200 hover:border-slate-500 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
                   {busy === 'uploading' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
@@ -192,11 +224,19 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
             </div>
             {error && <p className="text-sm text-rose-300">{error}</p>}
             {album && !pictures && !error && <p className="text-sm text-slate-400 flex items-center gap-2"><RefreshCw className="w-4 h-4 animate-spin" /> Loading photos…</p>}
-            {pictures && !pictures.length && !error && <p className="text-sm text-slate-400">This album has no photos or videos yet.</p>}
+            {pictures && !pictures.length && !error && <p className="text-sm text-slate-400">{videoPick ? 'This album has no videos.' : 'This album has no photos or videos yet.'}</p>}
             {picked?.isVideo && (
               <div className="flex flex-col gap-2 bg-slate-950 border border-emerald-700/60 rounded-xl p-3">
                 <span className="text-sm text-slate-200">
-                  <strong className="text-white">Pick the frame.</strong> Play, pause or drag to the moment you want. That frame is used as a picture.
+                  {videoPick ? (
+                    <>
+                      <strong className="text-white">{videoPick.frameLabel}:</strong> play, pause or drag to the moment. The new scene is made to {videoPick.startAt === 'end' ? 'start on this frame' : 'end on this frame'}.
+                    </>
+                  ) : (
+                    <>
+                      <strong className="text-white">Pick the frame.</strong> Play, pause or drag to the moment you want. That frame is used as a picture.
+                    </>
+                  )}
                 </span>
                 <video
                   key={picked.key}
@@ -208,12 +248,20 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
                   playsInline
                   preload="auto"
                   onLoadedMetadata={(e) => setFrameLen(e.currentTarget.duration || 0)}
+                  onLoadedData={(e) => {
+                    // Video mode, first video: start on its last frame (Scene 1 plays to the end unless moved).
+                    const v = e.currentTarget;
+                    if (videoPick?.startAt !== 'end' || !Number.isFinite(v.duration) || v.currentTime > 0) return;
+                    const t = Math.max(0, v.duration - 0.05);
+                    v.currentTime = t;
+                    setFrameAt(t);
+                  }}
                   onTimeUpdate={(e) => setFrameAt(e.currentTarget.currentTime)}
                   className="max-h-[42vh] w-auto self-center rounded-lg bg-black"
                 />
                 {frameLen > 0 && (
                   <div className="flex items-center gap-3">
-                    <label htmlFor="frame-at" className="text-xs text-slate-400 shrink-0">Frame at {frameAt.toFixed(1)} s</label>
+                    <label htmlFor="frame-at" className="text-xs text-slate-400 shrink-0">{videoPick?.frameLabel || 'Frame at'} {frameAt.toFixed(1)} s{frameLen ? ` of ${frameLen.toFixed(1)}` : ''}</label>
                     <input
                       id="frame-at"
                       type="range"
@@ -273,7 +321,7 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
             </div>
           </div>
 
-          {destinations.length > 1 && (
+          {!videoPick && destinations.length > 1 && (
             <fieldset className="flex-[0_0_260px] max-sm:flex-[1_1_100%] border-l border-slate-800 p-4 flex flex-col gap-2">
               <legend className={`${label} mb-2`}>Use the picture as</legend>
               {destinations.map((d) => (
@@ -290,7 +338,7 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
         </div>
 
         <div className="px-5 sm:px-6 py-4 border-t border-slate-800 flex flex-wrap items-center justify-end gap-3">
-          <span className="text-sm text-slate-400 mr-auto">The photo stays in your album. Khalle keeps its own copy for the story.</span>
+          <span className="text-sm text-slate-400 mr-auto">The {videoPick ? 'video' : 'photo'} stays in your album. Khalle keeps its own copy for the story.</span>
           <button type="button" onClick={onClose} className="min-h-[44px] px-4 rounded-lg border border-slate-700 text-sm text-slate-200 hover:border-slate-500 cursor-pointer">
             Cancel
           </button>
@@ -301,7 +349,9 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse }: P
             className="min-h-[48px] px-5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-base disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2"
           >
             {busy === 'using' && <RefreshCw className="w-4 h-4 animate-spin" />}
-            {busy === 'using'
+            {videoPick
+              ? videoPick.useLabel
+              : busy === 'using'
               ? 'Getting the picture…'
               : `${picked?.isVideo ? 'Use this frame' : 'Use'}${destinations.length > 1 ? ` as ${destLabel.toLowerCase()}` : ` · ${destLabel.toLowerCase()}`}`}
           </button>
