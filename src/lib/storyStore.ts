@@ -12,15 +12,14 @@ import { useEffect, useRef } from 'react';
 import { readStoredUser } from './auth';
 import {
   clipFileName,
-  deleteServerFile,
   getServerFile,
   getServerStory,
   hasServerSession,
   imageFileName,
-  isBoardFile,
   listServerFiles,
   putServerFile,
   putServerStory,
+  StoryServerError,
 } from '../api/storyServer';
 
 const DB_VERSION = 1;
@@ -89,8 +88,12 @@ export async function loadStory<T extends WithVideo>(): Promise<T[]> {
   }
 }
 
-/** Writes the list, stores Blobs for new clips, and deletes Blobs of scenes no longer in the list. */
-export async function saveStory<T extends WithVideo>(history: T[], storedIds: Set<string>): Promise<void> {
+/**
+ * Writes the list and stores Blobs for new clips. A Blob is deleted only for a scene the user
+ * removed in the app (`removedIds`), never because it is missing from the list: a list that came
+ * up short (signed out at load, a failed read) must not destroy the clips (2026-12-02).
+ */
+export async function saveStory<T extends WithVideo>(history: T[], storedIds: Set<string>, removedIds: Set<string>): Promise<void> {
   // Read the bytes before opening the transaction: an IndexedDB transaction closes on any await
   // that isn't an IndexedDB request.
   const newBlobs: [string, Blob][] = [];
@@ -109,12 +112,10 @@ export async function saveStory<T extends WithVideo>(history: T[], storedIds: Se
       storedIds.add(id);
     }
     const keep = new Set(history.map((h) => h.id));
-    const existingKeys = (await reqToPromise(clips.getAllKeys())) as string[];
-    for (const key of existingKeys) {
-      if (!keep.has(key)) {
-        clips.delete(key);
-        storedIds.delete(key);
-      }
+    for (const id of removedIds) {
+      if (keep.has(id)) continue; // put back since (undo, merge): keep it
+      clips.delete(id);
+      storedIds.delete(id);
     }
     const meta = history.map(({ videoUrl, ...rest }) => ({
       ...rest,
@@ -280,12 +281,14 @@ async function hydrate<T extends WithVideo>(items: ServerItem[]): Promise<T[]> {
  * Loads the saved scenes once on mount, then saves whenever the list changes (debounced): first
  * to this browser, then to the user's account.
  *
- * Server sync rules:
- * - Server newer and nothing changed here since the last sync → take the server's list (this is
- *   how a second device picks up the stories).
- * - Both changed → keep everything here and add the server's scenes this browser doesn't have, so
- *   nothing made on another device is lost.
- * - Otherwise upload missing clips/images, save the list, and remove files no scene uses.
+ * Server sync rules (rewritten 2026-12-02 after a browser with an empty list wiped the account):
+ * - Server newer and nothing changed here since the last sync, or nothing here at all → take the
+ *   server's list (this is how a second device picks up the stories).
+ * - A scene the account has and this browser lacks comes back, unless the user removed it here.
+ *   A list that came up short (signed out at load, a failed read, a lost clip) never shrinks the
+ *   account.
+ * - Otherwise upload missing clips/images and save the list. The sync never deletes a file in the
+ *   account and never sends an empty list over saved scenes.
  * Saving starts only after loading finished, so an empty first render never wipes a store.
  */
 export function useStoryPersistence<T extends WithVideo>(
@@ -310,37 +313,57 @@ export function useStoryPersistence<T extends WithVideo>(
   const queued = useRef(false);
   const lastServerError = useRef('');
 
+  /** Scenes the user removed in the app this session; only these may disappear from the account. */
+  const removed = useRef(new Set<string>());
+  const prevIds = useRef<Set<string> | null>(null);
+  /** Set while a list from the server is being applied, so its differences are not read as removals. */
+  const applyingRemote = useRef(false);
+  const conflictRetries = useRef(0);
+
   const reconcile = async () => {
     if (!hasServerSession()) return;
     if (!sync.current) sync.current = await loadSyncState();
     const state = sync.current;
     const current = historyRef.current;
-    const { items, files, json } = await toServerItems(current);
-    const hash = await sha(json);
-
     const server = await getServerStory<ServerItem>();
+    const serverList = (server.history || []).filter((i) => i && typeof i.id === 'string');
+
     if (server.history && server.updatedAt > state.serverAt) {
+      const { json } = await toServerItems(current);
       // Never synced from this browser: anything here counts as a local change, so it is kept.
-      const changedHere = state.syncedHash ? hash !== state.syncedHash : current.length > 0;
-      const emptyHere = current.length === 0;
-      if (!changedHere || emptyHere) {
-        const pulled = await hydrate<T>(server.history);
+      const changedHere = state.syncedHash ? (await sha(json)) !== state.syncedHash : current.length > 0;
+      if (!changedHere || current.length === 0) {
+        const pulled = await hydrate<T>(serverList);
         const pulledHash = await sha((await toServerItems(pulled)).json);
         sync.current = { serverAt: server.updatedAt, syncedHash: pulledHash };
         await saveSyncState(sync.current);
+        applyingRemote.current = true;
         onLoadedRef.current(pulled);
         return;
       }
-      const have = new Set(current.map((i) => i.id));
-      const extra = await hydrate<T>(server.history.filter((i) => !have.has(i.id)));
       sync.current = { ...state, serverAt: server.updatedAt };
+    }
+
+    // Scenes the account has that this browser lacks, and that the user did not remove here.
+    const have = new Set(current.map((i) => i.id));
+    const missing = serverList.filter((i) => !have.has(i.id) && !removed.current.has(i.id));
+    let unrestored: ServerItem[] = [];
+    if (missing.length) {
+      const extra = await hydrate<T>(missing);
       if (extra.length && onMergedRef.current) {
+        applyingRemote.current = true;
         onMergedRef.current(extra); // the list changes, which saves (and uploads) again
         return;
       }
+      // Could not be loaded right now: their entries stay in the account untouched.
+      unrestored = missing;
     }
 
+    const { items, files, json } = await toServerItems(current);
+    const hash = await sha(json);
     if (hash === sync.current.syncedHash && server.history) return;
+    const outgoing = [...items, ...unrestored];
+    if (!outgoing.length && serverList.length) return; // never an empty list over saved scenes
 
     if (!serverFiles.current) serverFiles.current = await listServerFiles();
     for (const [name, getBlob] of files) {
@@ -350,15 +373,11 @@ export function useStoryPersistence<T extends WithVideo>(
       await putServerFile(name, blob);
       serverFiles.current.add(name);
     }
-    const updatedAt = Date.now();
-    await putServerStory(items, updatedAt);
+    // Later than the stored version even when this device's clock is behind (the server refuses older).
+    const updatedAt = Math.max(Date.now(), server.updatedAt + 1);
+    await putServerStory(outgoing, updatedAt);
     sync.current = { serverAt: updatedAt, syncedHash: hash };
     await saveSyncState(sync.current);
-    for (const name of [...serverFiles.current]) {
-      if (files.has(name) || isBoardFile(name)) continue; // story-board pictures are kept by the board sync
-      await deleteServerFile(name).catch(() => {});
-      serverFiles.current.delete(name);
-    }
   };
 
   const scheduleServerSync = () => {
@@ -369,7 +388,15 @@ export function useStoryPersistence<T extends WithVideo>(
       try {
         await reconcile();
         lastServerError.current = '';
+        conflictRetries.current = 0;
       } catch (err: any) {
+        // 409: the account changed meanwhile (or refused a shrinking list). Sync again: the next
+        // round merges the account's version first.
+        if (err instanceof StoryServerError && err.status === 409 && conflictRetries.current < 2) {
+          conflictRetries.current += 1;
+          scheduleServerSync();
+          return;
+        }
         const message = `Your stories could not be saved to your account: ${err?.message || err}. They are still in this browser.`;
         if (message !== lastServerError.current) onErrorRef.current?.(message);
         lastServerError.current = message;
@@ -400,9 +427,18 @@ export function useStoryPersistence<T extends WithVideo>(
   }, []);
 
   useEffect(() => {
+    // A scene that left the list through the app (Delete scene / Delete story) is a removal the
+    // user made; a list applied from the server is not.
+    const ids = new Set(history.map((h) => h.id));
+    if (loaded.current && prevIds.current && !applyingRemote.current) {
+      for (const id of prevIds.current) if (!ids.has(id)) removed.current.add(id);
+    }
+    for (const id of ids) removed.current.delete(id);
+    applyingRemote.current = false;
+    prevIds.current = ids;
     if (!loaded.current) return;
     const timer = setTimeout(() => {
-      saveStory(history, storedIds.current)
+      saveStory(history, storedIds.current, removed.current)
         .catch((err) => onErrorRef.current?.(`Your scenes could not be saved in this browser: ${err?.message || err}`))
         .finally(scheduleServerSync);
     }, 400);

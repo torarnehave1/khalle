@@ -10,11 +10,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { Board } from '../api/board';
 import {
   boardImageFileName,
-  deleteServerFile,
   getServerFile,
   getServerStory,
   hasServerSession,
-  isBoardFile,
   listServerFiles,
   putServerBoards,
   putServerFile,
@@ -156,8 +154,6 @@ export function useBoards(onError?: (message: string) => void) {
           const newerThere = remoteRaw.filter((r) => r?.id && (!mine.has(r.id) || Number(r.updatedAt) > mine.get(r.id)!.updatedAt));
           const keepIds = new Set(newerThere.map((r) => r.id));
           const { boards: serverBoards, files } = await toServer(boardsRef.current.filter((b) => !keepIds.has(b.id)));
-          const used = new Set(files.keys());
-          for (const r of newerThere) for (const it of [...(r.cast || []), ...(r.scenes || [])]) if (it?.imageFile) used.add(it.imageFile);
           const have = await listServerFiles();
           for (const [name, dataUrl] of files) {
             if (have.has(name)) continue;
@@ -165,9 +161,8 @@ export function useBoards(onError?: (message: string) => void) {
           }
           const all = [...serverBoards, ...newerThere];
           await putServerBoards(all, server);
-          for (const name of have) {
-            if (isBoardFile(name) && !used.has(name)) await deleteServerFile(name).catch(() => {});
-          }
+          // No picture is ever deleted from the account by the sync (2026-12-02: the scene sync
+          // deleted every clip after a browser held an empty list). Unused pictures stay.
           if (newerThere.length) {
             const pulled = await fromServer(newerThere);
             setBoards((cur) => merge(cur, pulled));
