@@ -872,6 +872,8 @@ export default function App() {
   const [boardRun, setBoardRun] = useState<{ boardId: string; index: number; lastId?: string; before: string[]; started: boolean; done?: boolean } | null>(null);
   /** "From my albums" on the make-a-scene screen: for the start picture or a reference picture. */
   const [makeAlbums, setMakeAlbums] = useState<null | 'start' | 'ref'>(null);
+  /** "From my albums" in the Change-a-scene window (a look reference for the new version). */
+  const [correctionAlbums, setCorrectionAlbums] = useState(false);
   // "What Gemini gets": every video request is shown (and can be edited) before it is sent.
   const [promptReview, setPromptReview] = useState<(PromptReviewData & { resolve: (text: string | null) => void }) | null>(null);
   const reviewPrompt = (data: PromptReviewData) =>
@@ -908,6 +910,9 @@ export default function App() {
   /** Extra pictures for the next scene (the wider view, the place, the others around); endHere = finish exactly on it. */
   const [sceneRefs, setSceneRefs] = useState<{ id: string; image: string; label: string; endHere: boolean }[]>([]);
   const [refsDropHover, setRefsDropHover] = useState(false);
+  /** "Change a scene": pictures that show how a character should look (face, sweater …), up to 3, for that new version only. */
+  const [correctionRefs, setCorrectionRefs] = useState<{ id: string; image: string; label: string }[]>([]);
+  const [correctionRefsHover, setCorrectionRefsHover] = useState(false);
   /** A short note in the reference box after a frame from a scene was added. */
   const [refNote, setRefNote] = useState<string | null>(null);
   useEffect(() => {
@@ -1921,6 +1926,37 @@ export default function App() {
       .catch((e) => setErrorMessage(e?.message || 'The picture could not be read.'));
   };
 
+  /** Add a picture (chosen, pasted, dropped or from an album) to the Change-a-scene look references. */
+  const addCorrectionRef = (file: Blob) => {
+    if (!file.type.startsWith('image/')) {
+      setErrorMessage('That is not a picture. Use a JPEG, PNG or WebP image.');
+      return;
+    }
+    void pictureOnWhite(file).then((image) =>
+      setCorrectionRefs((list) => (list.length >= 3 ? list : [...list, { id: `look-${Date.now()}-${list.length}`, image, label: '' }]))
+    );
+  };
+  const pasteCorrectionRefFromClipboard = async () => {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith('image/'));
+        if (type) return addCorrectionRef(await item.getType(type));
+      }
+      setErrorMessage('There is no picture on the clipboard. Copy a picture first, then paste.');
+    } catch {
+      setErrorMessage('The clipboard could not be read. Click in the box and press Cmd+V / Ctrl+V instead.');
+    }
+  };
+  /** The Change-a-scene look references as request parts (sent right after the character card). */
+  const correctionRefRequest = () =>
+    correctionRefs.map((r, i) => ({
+      label: r.label.trim() || 'How the main character looks',
+      filename: `look_reference_${i + 1}.jpg`,
+      category: 'look_reference',
+      imageBase64: r.image,
+      mimeType: (r.image.match(/^data:([^;]+);/) || [])[1] || 'image/jpeg',
+    }));
+
   /** Add a picture (chosen, pasted or dropped) to the next scene's reference pictures. */
   const addSceneRef = (file: Blob) => {
     if (!file.type.startsWith('image/')) {
@@ -2675,6 +2711,7 @@ export default function App() {
     setCorrectionPrompt(scene.prompt);
     setCorrectionFeedback('');
     setCorrectionProblems([]);
+    setCorrectionRefs([]);
     setCorrectionIncludeKhalle(includeKhalle);
     setCorrectionSilentTalk(typeof scene.silentTalk === 'boolean' ? scene.silentTalk : silentTalk);
     setCorrectionSeason(scene.season || selectedSeason);
@@ -2825,6 +2862,7 @@ export default function App() {
           enableMorph: isMorphingEnabled && activeEmblem?.type === 'morph',
           referenceImages: [
             ...castRequest(sceneToCorrect).refs,
+            ...correctionRefRequest(),
             ...referenceAssets.filter((a) => a.enabled).map((ref) => ({
               label: ref.label,
               imagePath: ref.imagePath,
@@ -2889,6 +2927,7 @@ export default function App() {
             enableMorph: isMorphingEnabled && activeEmblem?.type === 'morph',
             referenceImages: [
               ...castRequest(sceneToCorrect).refs,
+              ...correctionRefRequest(),
               ...referenceAssets.filter((a) => a.enabled).map((ref) => ({
                 label: ref.label,
                 imagePath: ref.imagePath,
@@ -6256,6 +6295,88 @@ export default function App() {
                     />
                   </div>
 
+                  {/* Look references: show Gemini how a character should look (face, sweater …) in the new version */}
+                  <div
+                    data-correction-refs
+                    tabIndex={0}
+                    aria-label="Pictures that show how it should look"
+                    onPaste={(e) => {
+                      const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+                      if (!files.length) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      files.forEach((f) => addCorrectionRef(f));
+                    }}
+                    onDragOver={(e) => {
+                      if (!e.dataTransfer.types.includes('Files')) return;
+                      e.preventDefault();
+                      setCorrectionRefsHover(true);
+                    }}
+                    onDragLeave={() => setCorrectionRefsHover(false)}
+                    onDrop={(e) => {
+                      setCorrectionRefsHover(false);
+                      const files = [...(e.dataTransfer.files || [])].filter((f) => f.type.startsWith('image/'));
+                      if (!files.length) return;
+                      e.preventDefault();
+                      files.forEach((f) => addCorrectionRef(f));
+                    }}
+                    className={`flex flex-col gap-2.5 rounded-xl p-3 border outline-none focus:border-emerald-500 ${correctionRefsHover ? 'border-emerald-400 bg-emerald-950/40' : 'border-slate-800 bg-slate-950'}`}
+                  >
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-sm font-semibold text-white">
+                        Pictures that show how it should look <span className="text-slate-400 font-normal">(optional, up to 3)</span>
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        For example Khalle's face close up, or his sweater. Say under each what it shows. Gemini keeps that look in the new version, but not the pose or place in the picture. Click here and paste (Cmd+V / Ctrl+V), or drop a picture.
+                      </span>
+                    </div>
+                    {correctionRefs.map((r) => (
+                      <div key={r.id} className="flex gap-3 items-center border-t border-slate-800 pt-2.5">
+                        <img src={r.image} alt="Look reference" className="w-14 h-20 rounded-lg object-cover shrink-0" />
+                        <label className="sr-only" htmlFor={`look-label-${r.id}`}>What the picture shows</label>
+                        <input
+                          id={`look-label-${r.id}`}
+                          value={r.label}
+                          maxLength={120}
+                          onChange={(e) => setCorrectionRefs((list) => list.map((x) => (x.id === r.id ? { ...x, label: e.target.value } : x)))}
+                          placeholder="What it shows, e.g. Khalle's face, his knitted Christmas sweater"
+                          className="flex-1 min-w-0 min-h-[40px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCorrectionRefs((list) => list.filter((x) => x.id !== r.id))}
+                          aria-label="Remove this picture"
+                          className="w-10 h-10 rounded-lg border border-slate-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/60 cursor-pointer shrink-0"
+                        >
+                          <X className="w-4 h-4 mx-auto" />
+                        </button>
+                      </div>
+                    ))}
+                    {correctionRefs.length < 3 && (
+                      <div className="flex flex-wrap gap-2">
+                        <label className="min-h-[40px] px-3 rounded-lg border border-slate-700 text-sm text-slate-200 hover:border-emerald-500 cursor-pointer flex items-center gap-1.5">
+                          <Upload className="w-3.5 h-3.5 text-slate-400" /> Add picture
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => {
+                              [...(e.target.files || [])].slice(0, 3).forEach((f) => addCorrectionRef(f));
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        <button type="button" onClick={pasteCorrectionRefFromClipboard} className="min-h-[40px] px-3 rounded-lg border border-slate-700 text-sm text-slate-200 hover:border-emerald-500 cursor-pointer">
+                          Paste picture
+                        </button>
+                        <button type="button" onClick={() => setCorrectionAlbums(true)} className="min-h-[40px] px-3 rounded-lg border border-slate-700 text-sm text-slate-200 hover:border-emerald-500 cursor-pointer">
+                          From my albums
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex flex-col gap-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor="change-text" className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">What happens in the scene</label>
@@ -6565,6 +6686,19 @@ export default function App() {
           </div>
           );
         })()}
+
+      {showCorrectionModal && correctionAlbums && (
+        <AlbumPicker
+          destinations={[{ id: 'look', label: 'Look reference', hint: 'Shows Gemini how it should look in the new version.' }]}
+          onClose={() => setCorrectionAlbums(false)}
+          onUse={(dataUrl) => {
+            setCorrectionAlbums(false);
+            void fetch(dataUrl)
+              .then((r) => r.blob())
+              .then(addCorrectionRef);
+          }}
+        />
+      )}
 
       {/* Pricing & Spend Cap Breakdown Modal */}
       <AnimatePresence>

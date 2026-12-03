@@ -630,6 +630,15 @@ export async function resolveReferenceImages(body: any): Promise<ResolvedImage[]
         isPicture: false,
       };
     }
+    // A picture the user added in "Change a scene" to show how a character looks (face, clothes).
+    if (ref.category === 'look_reference') {
+      return {
+        role: `LOOK REFERENCE: ${ref.label || 'how the main character looks'}`,
+        desc: 'How the character looks: face, eyes, fur, clothes, colours and details. Keep exactly this look in every frame. Do not copy the pose, the place or the camera angle in it: the scene text decides those.',
+        isFriend: false,
+        isPicture: false,
+      };
+    }
     // The story's approved character card (set by the user with "Save this character").
     if (ref.category === 'main_character') {
       return {
@@ -791,10 +800,13 @@ export async function resolveReferenceImages(body: any): Promise<ResolvedImage[]
   const noKhalle = excludesKhalle(body);
   for (const ref of clientRefs) {
     if (!ref || ref.enabled === false) continue;
+    // Pictures the user added for this one scene are always sent: the words in their label
+    // (e.g. "chest", "face close-up") must not make the filters below drop them.
+    const usersOwn = ref.category === 'look_reference' || ref.category === 'scene_reference';
     // Khalle switched off: leave out the locked pictures of him (and any symbol picture).
-    if (noKhalle && (isHeroRabbitAsset(ref) || showsSymbol(ref) || /silhouette|medallion/i.test(ref.label || ''))) continue;
-    if (isNoSymbolRequest(body) && showsSymbol(ref)) continue;
-    if (showsWrongSymbol(ref)) continue;
+    if (!usersOwn && noKhalle && (isHeroRabbitAsset(ref) || showsSymbol(ref) || /silhouette|medallion/i.test(ref.label || ''))) continue;
+    if (!usersOwn && isNoSymbolRequest(body) && showsSymbol(ref)) continue;
+    if (!usersOwn && showsWrongSymbol(ref)) continue;
     if (promptMentionedClientRefs.includes(ref)) continue;
     const { role, desc } = getAssetRoleAndDesc(ref);
     const resolved = await resolveAnyRefAsset(ref, role, desc);

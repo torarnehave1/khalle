@@ -49,6 +49,12 @@ function pictureLine(img: ResolvedImage, n: number, body: any, main: string): st
     const shown = /^(the|a|an) /i.test(what) ? what.charAt(0).toLowerCase() + what.slice(1) : what;
     return `Picture ${n} shows ${shown}. Use it for the place, the light and how the characters look; what they do comes from the first lines.`;
   }
+  if (/^LOOK REFERENCE/i.test(role)) {
+    // A picture added in "Change a scene": how a character looks (face, clothes, details).
+    const what = role.replace(/^LOOK REFERENCE:\s*/i, '').trim() || `how ${main} looks`;
+    const shown = /^(the|a|an) /i.test(what) ? what.charAt(0).toLowerCase() + what.slice(1) : what;
+    return `Picture ${n} shows ${shown}: keep exactly this look (face, clothes, colours and details) in every frame. Do not copy its pose or place.`;
+  }
   if (/start(ing)? chest emblem/i.test(role)) return `Picture ${n} is the symbol on Khalle's belly patch at the start of the shot.`;
   if (/end(ing)? chest emblem/i.test(role)) return `Picture ${n} is the symbol on Khalle's belly patch at the end of the shot.`;
   if (/chest emblem|emblem/i.test(role) || /emblem|medallion/.test(src)) {
