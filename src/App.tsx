@@ -1191,7 +1191,8 @@ export default function App() {
   /** Largest clip the account keeps (gemini-worker /v1/stories/files). */
   const MAX_CLIP_BYTES = 95 * 1024 * 1024;
 
-  const handleStoryFromAlbumVideos = async (first: PickedAlbumVideo, last: PickedAlbumVideo) => {
+  const handleStoryFromAlbumVideos = async (first: PickedAlbumVideo | null, last: PickedAlbumVideo | null) => {
+    if (!first && !last) return;
     const download = async (v: PickedAlbumVideo) => {
       let blob: Blob;
       try {
@@ -1204,9 +1205,9 @@ export default function App() {
       }
       return URL.createObjectURL(blob);
     };
-    const [firstUrl, lastUrl] = await Promise.all([download(first), download(last)]);
+    const [firstUrl, lastUrl] = await Promise.all([first && download(first), last && download(last)]);
     const storyId = `story-${Date.now()}`;
-    const aspectRatio = videoShape(first);
+    const aspectRatio = videoShape((first || last)!);
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const base = {
       aspectRatio,
@@ -1217,9 +1218,9 @@ export default function App() {
       storyId,
     };
     // A moment within a frame of the end counts as "the end": the scene plays to its last frame.
-    const stopsBeforeEnd = first.at < first.length - 0.1;
-    const startsAfterStart = last.at > 0.05;
-    const scene1: GeneratedVideo = {
+    const stopsBeforeEnd = !!first && first.at < first.length - 0.1;
+    const startsAfterStart = !!last && last.at > 0.05;
+    const firstScene = (first: PickedAlbumVideo, firstUrl: string): GeneratedVideo => ({
       ...base,
       id: `album-scene-${Date.now()}-a`,
       videoUrl: firstUrl,
@@ -1228,8 +1229,8 @@ export default function App() {
       clipSeconds: first.length,
       trimEnd: stopsBeforeEnd ? first.at : undefined,
       sceneNumber: 1,
-    };
-    const scene2: GeneratedVideo = {
+    });
+    const lastScene = (last: PickedAlbumVideo, lastUrl: string, sceneNumber: number): GeneratedVideo => ({
       ...base,
       id: `album-scene-${Date.now()}-b`,
       videoUrl: lastUrl,
@@ -1237,17 +1238,29 @@ export default function App() {
       duration: `${Math.round(last.length - (startsAfterStart ? last.at : 0)) || 1}s`,
       clipSeconds: last.length,
       trimStart: startsAfterStart ? last.at : undefined,
-      sceneNumber: 2,
-    };
-    setVideoHistory((prev) => [scene1, scene2, ...prev]);
-    setCurrentVideo(scene1);
+      sceneNumber,
+    });
+    const scene1 = first && firstUrl ? firstScene(first, firstUrl) : null;
+    const sceneLast = last && lastUrl ? lastScene(last, lastUrl, scene1 ? 2 : 1) : null;
+    const scenes = [scene1, sceneLast].filter((s): s is GeneratedVideo => !!s);
+    setVideoHistory((prev) => [...scenes, ...prev]);
+    setCurrentVideo(scenes[0]);
     setCompareMode('video');
     setShowExtensionDrawer(false);
     setView('make');
     setShowVideoBridge(false);
-    // The scene between: last frame Scene 1 plays → first frame the last scene plays (TransitionModal).
     setTransitionError(null);
-    setTransitionPair({ from: scene1, to: scene2 });
+    if (scene1 && sceneLast) {
+      // The scene between: last frame Scene 1 plays → first frame the last scene plays (TransitionModal).
+      setTransitionPair({ from: scene1, to: sceneLast });
+    } else if (scene1) {
+      // Only a first video: Gemini makes the scene after it, from the frame where it stops (+ After drawer).
+      setShowExtensionDrawer(true);
+    } else if (sceneLast) {
+      // Only a last video: Gemini makes the scene before it, from the start picture to the frame where it
+      // starts (same as + Before → Make it with AI on a first scene).
+      setTransitionPair({ from: null, to: sceneLast, startImage: selectedImage });
+    }
   };
 
   // Move a scene so it lands at `toIndex` (0-based, counted before the move) in its story.
