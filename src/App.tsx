@@ -2697,6 +2697,16 @@ export default function App() {
   // A correction of scene 1 is made fresh (up to 15 s). A later scene is made again as a
   // continuation of the scene before it: 3–10 s, and the chain may not pass 30 s in total.
   const correctionIsRoot = (scene: GeneratedVideo) => (scene.sceneNumber || 1) === 1 || !scene.previousInteractionId;
+  /** The start picture a first scene was made from: its own picture (a data URL), else the built-in rabbit.
+   *  Only when the scene has none saved does the active start picture stand in. */
+  const correctionStartPicture = (scene: GeneratedVideo): { own: string | null; mimeType: string } => {
+    const src = typeof scene.sourceImage === 'string' ? scene.sourceImage : '';
+    if (src.startsWith('data:')) {
+      return { own: src, mimeType: src.match(/^data:([^;]+);/)?.[1] || 'image/jpeg' };
+    }
+    if (src) return { own: null, mimeType: 'image/jpeg' };
+    return { own: isDefaultImage ? null : selectedImage, mimeType: imageMimeType };
+  };
   const correctionMaxSeconds = (scene: GeneratedVideo) => {
     if (correctionIsRoot(scene)) return 15;
     const parent = videoHistoryRef.current.find((v) => v.interactionId === scene.previousInteractionId);
@@ -2882,7 +2892,9 @@ export default function App() {
               })),
           ],
         };
-        if (isDefaultImage) {
+        // The scene's own start picture, not the one active now (the user may have changed it since).
+        const start = correctionStartPicture(sceneToCorrect);
+        if (!start.own) {
           payload.imagePath =
             activeEmblem?.type === 'none'
               ? NO_SYMBOL_RABBIT_PATH
@@ -2891,8 +2903,8 @@ export default function App() {
               : '/assets/aistudio/image_8c4d4a47.png';
           payload.imageMimeType = 'image/jpeg';
         } else {
-          payload.imageBase64 = selectedImage;
-          payload.imageMimeType = imageMimeType;
+          payload.imageBase64 = start.own;
+          payload.imageMimeType = start.mimeType;
         }
 
         response = await sendWithReview('/api/animate', payload);
@@ -6262,8 +6274,18 @@ export default function App() {
                     className={`w-full rounded-xl bg-black object-contain ${sceneToCorrect.aspectRatio === '16:9' ? 'aspect-video' : 'aspect-[9/16] max-h-[420px]'}`}
                   />
                   <p className="text-xs text-slate-400">
-                    {root ? 'A first scene: the new version starts from the start picture.' : `Continues Scene ${sceneNo - 1}, so the new version starts where Scene ${sceneNo - 1} ends.`}
+                    {root ? 'A first scene: the new version starts from the picture this scene was made from.' : `Continues Scene ${sceneNo - 1}, so the new version starts where Scene ${sceneNo - 1} ends.`}
                   </p>
+                  {root && (() => {
+                    const start = correctionStartPicture(sceneToCorrect);
+                    const shown = start.own || (typeof sceneToCorrect.sourceImage === 'string' && sceneToCorrect.sourceImage) || selectedImage;
+                    return shown ? (
+                      <div data-correction-start className="flex items-center gap-2.5">
+                        <img src={shown} alt="The start picture of this scene" className="w-14 h-14 rounded-lg object-cover border border-slate-700 bg-slate-950" />
+                        <span className="text-xs text-slate-400">{start.own ? 'Its start picture' : 'Khalle (the built-in start picture)'}</span>
+                      </div>
+                    ) : null;
+                  })()}
                 </div>
 
                 <div className="flex-[1_1_480px] min-w-0 flex flex-col gap-5">
