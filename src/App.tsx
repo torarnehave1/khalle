@@ -93,6 +93,7 @@ import PromptReview, { type PromptReviewData } from './components/PromptReview';
 import { pictureOnWhite } from './lib/onWhite';
 import { newBoard, writeSceneText } from './api/board';
 import SceneAiHelper, { type SceneWish } from './components/SceneAiHelper';
+import ContinueStoryModal from './components/ContinueStoryModal';
 import { useTrimmedPlayback } from './lib/trimPlayback';
 import { extensionChainSeconds, MAX_EXTENSION_CHAIN_SECONDS } from './lib/extensionChain';
 import { grabFrame, imageToDataUrl } from './lib/frameGrab';
@@ -841,6 +842,10 @@ export default function App() {
   const [sceneAiUndo, setSceneAiUndo] = useState<string | null>(null);
   /** Same for the Change-a-scene window. */
   const [correctionAiUndo, setCorrectionAiUndo] = useState<string | null>(null);
+  /** "Continue" on a story card: the story whose window is open. */
+  const [continueStoryId, setContinueStoryId] = useState<string | null>(null);
+  /** Set by "Make Scene N" in that window; an effect starts the scene after the next render. */
+  const [continueRun, setContinueRun] = useState<{ lastId: string; text: string; seconds: number } | null>(null);
   /** The "More options" panel in step 2 (camera, ideas, clothes, format, sound, Khalle's pictures). */
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   /** With a story open, the next scene from the left panel continues the last scene ('end') or starts from a picture. */
@@ -3086,6 +3091,37 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardRun]);
 
+  // "Continue" on a story: the scene screen now shows the story; make the next scene from its last frame.
+  useEffect(() => {
+    if (!continueRun) return;
+    setContinueRun(null);
+    const last = videoHistoryRef.current.find((v) => v.id === continueRun.lastId);
+    if (!last) return;
+    void handleExtendScene(last, continueRun.text, {
+      seconds: continueRun.seconds,
+      season: last.season || selectedSeason,
+      weather: last.weather || selectedWeather,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [continueRun]);
+
+  const makeContinueScene = (storyScenes: GeneratedVideo[], text: string, seconds: number) => {
+    const last = storyScenes[storyScenes.length - 1];
+    setContinueStoryId(null);
+    if (typeof last.includeKhalle === 'boolean') setIncludeKhalle(last.includeKhalle);
+    if (typeof last.silentTalk === 'boolean') setSilentTalk(last.silentTalk);
+    if (last.audioMode) setAudioMode(last.audioMode);
+    setCurrentVideo(last);
+    setCompareMode('video');
+    setNextStartsFrom('end');
+    setPrompt(text);
+    setAutoCompose(false);
+    setDuration(seconds >= 10 ? '10s' : '5s');
+    setView('make');
+    window.scrollTo({ top: 0 });
+    setContinueRun({ lastId: last.id, text, seconds });
+  };
+
   // When the board's scene is made: remember it on the board (and name a new story after the board).
   useEffect(() => {
     if (!boardRun?.done) return;
@@ -3976,7 +4012,15 @@ export default function App() {
                       </span>
                     </div>
                   )}
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setContinueStoryId(storyId)}
+                      aria-label={`Continue ${storyName(scenes)} with Scene ${scenes.length + 1}`}
+                      className="min-h-[40px] px-3 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-sm font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-4 h-4" /> Continue
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -6242,6 +6286,27 @@ export default function App() {
           onUse={(dataUrl, dest) => void applyAlbumPicture(dataUrl, dest)}
         />
       )}
+
+      {(() => {
+        const st = continueStoryId ? stories.find((x) => x.storyId === continueStoryId) : undefined;
+        if (!st || !st.scenes.length) return null;
+        const last = st.scenes[st.scenes.length - 1];
+        return (
+          <ContinueStoryModal
+            key={st.storyId}
+            storyTitle={storyName(st.scenes)}
+            sceneTexts={st.scenes.map((v) => v.prompt)}
+            lastVideoUrl={last.videoUrl}
+            lastEnd={last.trimEnd ?? Number.POSITIVE_INFINITY}
+            khalle={typeof last.includeKhalle === 'boolean' ? last.includeKhalle : includeKhalle}
+            aspectRatio={last.aspectRatio}
+            ratePerSec={estimatedCost.ratePerSec}
+            busy={isGenerating || isExtending}
+            onMake={(text, secs) => makeContinueScene(st.scenes, text, secs)}
+            onClose={() => setContinueStoryId(null)}
+          />
+        );
+      })()}
 
       {castModal && (
         <CastModal

@@ -343,10 +343,12 @@ export async function writeSceneText(opts: {
   khalle: boolean;
   current: string;
   startPicture?: string;
+  /** Continue a story: the last frame of the scene before (a data URL); the new scene starts on it. */
+  lastFrame?: string;
   wish?: string;
   audio?: { mimeType: string; data: string };
 }): Promise<{ heard: string; action: string }> {
-  const { sceneNo, earlier, later = [], fixes = [], redo, continues, khalle, current, startPicture, wish, audio } = opts;
+  const { sceneNo, earlier, later = [], fixes = [], redo, continues, khalle, current, startPicture, lastFrame, wish, audio } = opts;
   const parts: any[] = [];
   const lines: string[] = [
     'You help write one scene of a short film made of AI video scenes with plush toy characters. A scene is one continuous shot of 5 to 15 seconds.',
@@ -363,6 +365,12 @@ export async function writeSceneText(opts: {
   if (startPicture?.startsWith('data:')) {
     parts.push(dataUrlPart(await pictureOnWhite(startPicture)));
     lines.push('The picture above is the picture the scene starts on.');
+  }
+  if (lastFrame?.startsWith('data:')) {
+    parts.push(dataUrlPart(lastFrame));
+    lines.push(
+      `The picture above is the LAST FRAME of Scene ${sceneNo - 1}. Scene ${sceneNo} starts exactly on it: begin from what is in it (who is there, pose, place, light, camera) and continue the action naturally from there. Do not describe a jump to another place or time unless the wish asks for it.`
+    );
   }
   if (audio) {
     parts.push({ inlineData: audio });
