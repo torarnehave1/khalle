@@ -7,6 +7,7 @@ import {
   newId,
   PICTURE_MODELS,
   splitStory,
+  writeScene,
   type Board,
   type BoardCast,
   type BoardScene,
@@ -16,6 +17,7 @@ import { KHALLE_PICTURE } from '../api/board';
 import { GEMINI_ALBUM, savePictureToAlbum } from '../api/albums';
 import AlbumPicker, { type AlbumDestination } from './AlbumPicker';
 import SceneFramePicker, { type FrameSourceStory } from './SceneFramePicker';
+import SceneAiHelper, { type SceneWish } from './SceneAiHelper';
 
 /** A video scene of the board's story, as the board needs to know it. */
 export type MadeScene = { id: string; sceneNumber: number };
@@ -67,6 +69,8 @@ export default function StoryBoard({ board, boards, onChange, onSelect, onNew, o
   const [albums, setAlbums] = useState<{ target: string } | null>(null);
   /** "From a scene": which board scene (id) or 'cast' gets the frame. */
   const [framePick, setFramePick] = useState<{ target: string } | null>(null);
+  /** Texts before the last "Write it with AI" per scene, for Undo. */
+  const [aiUndo, setAiUndo] = useState<Record<string, { action: string; picture: string; seconds: 5 | 10 }>>({});
   const [castForm, setCastForm] = useState<{ name: string; description: string; busy: boolean; error?: string } | null>(null);
   const castFileRef = useRef<HTMLInputElement | null>(null);
   const sceneFileRef = useRef<HTMLInputElement | null>(null);
@@ -124,6 +128,28 @@ export default function StoryBoard({ board, boards, onChange, onSelect, onNew, o
     } finally {
       setMaking((m) => ({ ...m, [id]: false }));
     }
+  };
+
+  /** "Write it with AI": the spoken or typed wish becomes the scene's two texts. Returns what was heard. */
+  const writeWithAi = async (id: string, w: SceneWish) => {
+    const b = boardRef.current;
+    const i = b.scenes.findIndex((s) => s.id === id);
+    if (i < 0) return '';
+    const res = await writeScene({ board: b, index: i, ...w });
+    const now = boardRef.current.scenes.find((s) => s.id === id);
+    if (!now) return res.heard;
+    setAiUndo((u) => ({ ...u, [id]: { action: now.action, picture: now.picture, seconds: now.seconds } }));
+    updateScene(id, { action: res.action, picture: res.picture, seconds: res.seconds });
+    return res.heard;
+  };
+  const undoAi = (id: string) => {
+    const prev = aiUndo[id];
+    if (!prev) return;
+    updateScene(id, prev);
+    setAiUndo((u) => {
+      const { [id]: _, ...rest } = u;
+      return rest;
+    });
   };
 
   /** One after another, so each picture can follow the one before. */
@@ -443,6 +469,14 @@ export default function StoryBoard({ board, boards, onChange, onSelect, onNew, o
                         <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300">{busyPic ? 'Making picture' : 'Needs a picture'}</span>
                       )}
                     </div>
+                    {!made && (
+                      <SceneAiHelper
+                        sceneNo={i + 1}
+                        empty={!s.action.trim() && !s.picture.trim()}
+                        onWrite={(w) => writeWithAi(s.id, w)}
+                        onUndo={aiUndo[s.id] ? () => undoAi(s.id) : undefined}
+                      />
+                    )}
                     <label className="text-xs text-slate-400" htmlFor={`act-${s.id}`}>What happens</label>
                     <textarea id={`act-${s.id}`} value={s.action} disabled={made} onChange={(e) => updateScene(s.id, { action: e.target.value })} rows={2} className={field} />
                     <label className="text-xs text-slate-400" htmlFor={`pic-${s.id}`}>Key picture{i === 0 ? ' (the film starts on it)' : ' (the scene ends exactly on it)'}</label>

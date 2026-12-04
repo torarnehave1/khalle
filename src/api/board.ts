@@ -232,3 +232,94 @@ export async function makeCastPicture(opts: { name: string; description: string;
   if (!part) throw new Error('No picture this time. Try again.');
   return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;
 }
+
+/**
+ * "Write it with AI" for one board scene. The user's wish comes as speech (recorded audio, any
+ * language) and/or typed words, or not at all (then Gemini suggests the scene from the story).
+ * Gemini gets the whole story, the scene before and after (texts, and the picture before), the
+ * scene's current texts, and writes the scene's two texts in English. With audio, Gemini also
+ * returns what it heard, so the user sees what was understood.
+ */
+export async function writeScene(opts: {
+  board: Board;
+  index: number;
+  wish?: string;
+  audio?: { mimeType: string; data: string };
+}): Promise<{ heard: string; action: string; picture: string; seconds: 5 | 10 }> {
+  const { board, index, wish, audio } = opts;
+  const scene = board.scenes[index];
+  const prev = board.scenes[index - 1];
+  const next = board.scenes[index + 1];
+  const parts: any[] = [];
+  const names = board.cast.map((c) => c.name).filter(Boolean);
+  const lines: string[] = [
+    'You help plan a short film made of AI video scenes with plush toy characters. Each scene is one continuous shot of 5 or 10 seconds.',
+    index === 0
+      ? 'This is Scene 1: the film starts on its key picture.'
+      : `This is Scene ${index + 1}: it runs from the last frame of Scene ${index} and ends exactly on its own key picture.`,
+    'Write this scene:',
+    '- action: what happens in the shot, 1–2 sentences, concrete movement and camera, present tense.',
+    `- picture: the KEY PICTURE ${index === 0 ? 'the shot starts on' : 'the shot ends on'}, 1–2 sentences: who is in it, where, pose, light and camera framing. One still moment, not a movement.`,
+    '- seconds: 5 or 10.',
+    'It must follow on from the scene before and lead into the scene after. Keep the same characters, place and light unless the wish or the story changes them.',
+    'Always write action and picture in English, whatever language the wish is in.',
+    !board.noKhalle ? `The main character is ${KHALLE_LOOK}. Call him Khalle and describe him as a green plush rabbit, never as another animal.` : '',
+    names.length ? `Use these names for the characters, props and places: ${names.join(', ')}.` : '',
+    '',
+    board.story.trim() ? `THE WHOLE STORY: ${board.story.trim()}` : '',
+    prev ? `SCENE BEFORE (${index}): what happens: ${prev.action || '(empty)'} · key picture: ${prev.picture || '(empty)'}` : 'There is no scene before.',
+    next ? `SCENE AFTER (${index + 2}): what happens: ${next.action || '(empty)'} · key picture: ${next.picture || '(empty)'}` : 'There is no scene after (yet).',
+    scene.action.trim() || scene.picture.trim()
+      ? `THIS SCENE NOW: what happens: ${scene.action || '(empty)'} · key picture: ${scene.picture || '(empty)'}`
+      : 'THIS SCENE IS EMPTY NOW.',
+  ];
+  if (prev?.image) {
+    parts.push(dataUrlPart(await pictureOnWhite(prev.image)));
+    lines.push('The picture above is the key picture of the scene before: this scene starts from it.');
+  }
+  if (audio) {
+    parts.push({ inlineData: audio });
+    lines.push(
+      'The audio is the film maker telling you what they want in this scene. Follow it closely: it wins over the story and the current texts. Put a word-for-word transcript of it in "heard".'
+    );
+  }
+  if (wish?.trim()) lines.push(`THE FILM MAKER'S WISH (follow it closely; it wins over the story and the current texts): ${wish.trim()}`);
+  if (!audio && !wish?.trim()) {
+    lines.push(
+      scene.action.trim() || scene.picture.trim()
+        ? 'No wish given: improve the current texts so they are clear, concrete and fit between the scenes before and after.'
+        : 'No wish given: suggest the next natural moment of the story here.'
+    );
+  }
+  if (!audio) lines.push('Leave "heard" empty.');
+  parts.push({ text: lines.filter((l) => l !== '').join('\n') });
+
+  const res = await generateContent({
+    model: STORY_MODEL,
+    contents: [{ role: 'user', parts }],
+    config: {
+      temperature: 0.5,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          heard: { type: Type.STRING },
+          action: { type: Type.STRING },
+          picture: { type: Type.STRING },
+          seconds: { type: Type.INTEGER },
+        },
+        required: ['heard', 'action', 'picture', 'seconds'],
+      },
+    },
+  });
+  let parsed: any;
+  try {
+    parsed = JSON.parse(res.text || '{}');
+  } catch {
+    throw new Error('The answer came back in an unexpected format. Try again.');
+  }
+  const action = String(parsed?.action || '').trim();
+  const picture = String(parsed?.picture || '').trim();
+  if (!action || !picture) throw new Error(audio ? 'Nothing came back. Speak a little longer and try again.' : 'Nothing came back this time. Try again.');
+  return { heard: String(parsed?.heard || '').trim(), action, picture, seconds: Number(parsed?.seconds) > 7 ? 10 : 5 };
+}
