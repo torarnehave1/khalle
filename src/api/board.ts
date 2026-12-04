@@ -323,3 +323,69 @@ export async function writeScene(opts: {
   if (!action || !picture) throw new Error(audio ? 'Nothing came back. Speak a little longer and try again.' : 'Nothing came back this time. Try again.');
   return { heard: String(parsed?.heard || '').trim(), action, picture, seconds: Number(parsed?.seconds) > 7 ? 10 : 5 };
 }
+
+/**
+ * Speak / "Write it with AI" on the scene screen: writes the one text of the next video scene
+ * ("What happens in the scene"). Gemini gets the open story's earlier scenes, whether the scene
+ * continues from the end of the last one, the start picture (when it is the user's own), the
+ * current text and the wish (speech and/or typed). Returns the text in English, and what it heard.
+ */
+export async function writeSceneText(opts: {
+  sceneNo: number;
+  earlier: string[];
+  continues: boolean;
+  khalle: boolean;
+  current: string;
+  startPicture?: string;
+  wish?: string;
+  audio?: { mimeType: string; data: string };
+}): Promise<{ heard: string; action: string }> {
+  const { sceneNo, earlier, continues, khalle, current, startPicture, wish, audio } = opts;
+  const parts: any[] = [];
+  const lines: string[] = [
+    'You help write one scene of a short film made of AI video scenes with plush toy characters. A scene is one continuous shot of 5 to 15 seconds.',
+    `Write the text for Scene ${sceneNo}: what happens in the shot, 1–3 sentences, concrete movement and camera, present tense. Simple, clear words: the video model follows them literally.`,
+    'Always write it in English, whatever language the wish is in.',
+    khalle ? `The main character is ${KHALLE_LOOK}. Call him Khalle and describe him as a green plush rabbit, never as another animal.` : 'Khalle (the green plush rabbit) is not in this scene unless the wish says so.',
+    earlier.length ? `THE SCENES BEFORE, IN ORDER:\n${earlier.map((t, i) => `Scene ${i + 1}: ${t}`).join('\n')}` : 'This is the first scene of a new story.',
+    earlier.length && continues ? `This scene continues directly from the last frame of Scene ${earlier.length}.` : '',
+    current.trim() ? `THE TEXT NOW: ${current.trim()}` : 'THE TEXT IS EMPTY NOW.',
+  ];
+  if (startPicture?.startsWith('data:')) {
+    parts.push(dataUrlPart(await pictureOnWhite(startPicture)));
+    lines.push('The picture above is the picture the scene starts on.');
+  }
+  if (audio) {
+    parts.push({ inlineData: audio });
+    lines.push('The audio is the film maker telling you what they want in this scene. Follow it closely: it wins over the text now. Put a word-for-word transcript of it in "heard".');
+  }
+  if (wish?.trim()) lines.push(`THE FILM MAKER'S WISH (follow it closely; it wins over the text now): ${wish.trim()}`);
+  if (!audio && !wish?.trim()) {
+    lines.push(current.trim() ? 'No wish given: make the text now clear and concrete, keeping its meaning.' : 'No wish given: suggest the next natural moment of the story.');
+  }
+  if (!audio) lines.push('Leave "heard" empty.');
+  parts.push({ text: lines.filter(Boolean).join('\n') });
+
+  const res = await generateContent({
+    model: STORY_MODEL,
+    contents: [{ role: 'user', parts }],
+    config: {
+      temperature: 0.5,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: { heard: { type: Type.STRING }, action: { type: Type.STRING } },
+        required: ['heard', 'action'],
+      },
+    },
+  });
+  let parsed: any;
+  try {
+    parsed = JSON.parse(res.text || '{}');
+  } catch {
+    throw new Error('The answer came back in an unexpected format. Try again.');
+  }
+  const action = String(parsed?.action || '').trim();
+  if (!action) throw new Error(audio ? 'Nothing came back. Speak a little longer and try again.' : 'Nothing came back this time. Try again.');
+  return { heard: String(parsed?.heard || '').trim(), action };
+}

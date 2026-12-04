@@ -91,7 +91,8 @@ import StoryBoard from './components/StoryBoard';
 import AlbumPicker from './components/AlbumPicker';
 import PromptReview, { type PromptReviewData } from './components/PromptReview';
 import { pictureOnWhite } from './lib/onWhite';
-import { newBoard } from './api/board';
+import { newBoard, writeSceneText } from './api/board';
+import SceneAiHelper, { type SceneWish } from './components/SceneAiHelper';
 import { useTrimmedPlayback } from './lib/trimPlayback';
 import { extensionChainSeconds, MAX_EXTENSION_CHAIN_SECONDS } from './lib/extensionChain';
 import { grabFrame, imageToDataUrl } from './lib/frameGrab';
@@ -836,6 +837,8 @@ export default function App() {
   const [correctionSilentTalk, setCorrectionSilentTalk] = useState(false);
   /** Off: Khalle's pictures, belly symbol and identity rule are left out of the request (for scenes about other characters). */
   const [includeKhalle, setIncludeKhalle] = useState(true);
+  /** The scene text before the last Speak / "Write it with AI" on the scene screen, for Undo. */
+  const [sceneAiUndo, setSceneAiUndo] = useState<string | null>(null);
   /** The "More options" panel in step 2 (camera, ideas, clothes, format, sound, Khalle's pictures). */
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   /** With a story open, the next scene from the left panel continues the last scene ('end') or starts from a picture. */
@@ -4331,6 +4334,34 @@ export default function App() {
                     Help me write it
                   </button>
                 </div>
+                <SceneAiHelper
+                  sceneNo={nextSceneNumber}
+                  empty={!prompt.trim()}
+                  onWrite={async (w: SceneWish) => {
+                    const before = prompt;
+                    const res = await writeSceneText({
+                      sceneNo: nextSceneNumber,
+                      earlier: openStoryLastScene ? currentStoryScenes.map((v) => v.prompt) : [],
+                      continues: continuesLastScene,
+                      khalle: includeKhalle,
+                      current: before,
+                      startPicture: continuesLastScene ? undefined : selectedImage,
+                      ...w,
+                    });
+                    setSceneAiUndo(before);
+                    setPrompt(res.action);
+                    setAutoCompose(false);
+                    return res.heard;
+                  }}
+                  onUndo={
+                    sceneAiUndo !== null
+                      ? () => {
+                          setPrompt(sceneAiUndo);
+                          setSceneAiUndo(null);
+                        }
+                      : undefined
+                  }
+                />
                 <textarea
                   id="scene-text"
                   value={prompt}
