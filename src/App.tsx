@@ -839,6 +839,8 @@ export default function App() {
   const [includeKhalle, setIncludeKhalle] = useState(true);
   /** The scene text before the last Speak / "Write it with AI" on the scene screen, for Undo. */
   const [sceneAiUndo, setSceneAiUndo] = useState<string | null>(null);
+  /** Same for the Change-a-scene window. */
+  const [correctionAiUndo, setCorrectionAiUndo] = useState<string | null>(null);
   /** The "More options" panel in step 2 (camera, ideas, clothes, format, sound, Khalle's pictures). */
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   /** With a story open, the next scene from the left panel continues the last scene ('end') or starts from a picture. */
@@ -2722,6 +2724,7 @@ export default function App() {
     setSceneToCorrect(scene);
     setCorrectionSeconds(Math.min(correctionMaxSeconds(scene), Math.max(3, parseInt(String(scene.duration || '5'), 10) || 5)));
     setCorrectionPrompt(scene.prompt);
+    setCorrectionAiUndo(null);
     setCorrectionFeedback('');
     setCorrectionProblems([]);
     setCorrectionRefs([]);
@@ -6435,6 +6438,42 @@ export default function App() {
                       <label htmlFor="change-text" className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">What happens in the scene</label>
                       <span className="text-xs text-slate-400">Edit if you want the scene itself to change</span>
                     </div>
+                    <SceneAiHelper
+                      sceneNo={sceneToCorrect.sceneNumber || 1}
+                      empty={!correctionPrompt.trim()}
+                      onWrite={async (w: SceneWish) => {
+                        const before = correctionPrompt;
+                        const story = videoHistory
+                          .filter((v) => v.storyId === sceneToCorrect.storyId)
+                          .sort((a, b) => (a.sceneNumber || 1) - (b.sceneNumber || 1));
+                        const at = story.findIndex((v) => v.id === sceneToCorrect.id);
+                        const res = await writeSceneText({
+                          sceneNo: sceneToCorrect.sceneNumber || 1,
+                          earlier: at > 0 ? story.slice(0, at).map((v) => v.prompt) : [],
+                          later: at >= 0 ? story.slice(at + 1).map((v) => v.prompt) : [],
+                          fixes: [
+                            ...SCENE_PROBLEMS.filter((p) => correctionProblems.includes(p.id)).map((p) => p.label),
+                            correctionFeedback.trim(),
+                          ].filter(Boolean),
+                          redo: true,
+                          continues: !correctionIsRoot(sceneToCorrect),
+                          khalle: correctionIncludeKhalle,
+                          current: before,
+                          ...w,
+                        });
+                        setCorrectionAiUndo(before);
+                        setCorrectionPrompt(res.action);
+                        return res.heard;
+                      }}
+                      onUndo={
+                        correctionAiUndo !== null
+                          ? () => {
+                              setCorrectionPrompt(correctionAiUndo);
+                              setCorrectionAiUndo(null);
+                            }
+                          : undefined
+                      }
+                    />
                     <textarea
                       id="change-text"
                       value={correctionPrompt}

@@ -333,6 +333,12 @@ export async function writeScene(opts: {
 export async function writeSceneText(opts: {
   sceneNo: number;
   earlier: string[];
+  /** Change a scene: the scenes after it, in order. */
+  later?: string[];
+  /** Change a scene: what is wrong with the version made ("What is wrong?" and own words). */
+  fixes?: string[];
+  /** Change a scene: the text is for a new version of a scene already made. */
+  redo?: boolean;
   continues: boolean;
   khalle: boolean;
   current: string;
@@ -340,7 +346,7 @@ export async function writeSceneText(opts: {
   wish?: string;
   audio?: { mimeType: string; data: string };
 }): Promise<{ heard: string; action: string }> {
-  const { sceneNo, earlier, continues, khalle, current, startPicture, wish, audio } = opts;
+  const { sceneNo, earlier, later = [], fixes = [], redo, continues, khalle, current, startPicture, wish, audio } = opts;
   const parts: any[] = [];
   const lines: string[] = [
     'You help write one scene of a short film made of AI video scenes with plush toy characters. A scene is one continuous shot of 5 to 15 seconds.',
@@ -349,6 +355,9 @@ export async function writeSceneText(opts: {
     khalle ? `The main character is ${KHALLE_LOOK}. Call him Khalle and describe him as a green plush rabbit, never as another animal.` : 'Khalle (the green plush rabbit) is not in this scene unless the wish says so.',
     earlier.length ? `THE SCENES BEFORE, IN ORDER:\n${earlier.map((t, i) => `Scene ${i + 1}: ${t}`).join('\n')}` : 'This is the first scene of a new story.',
     earlier.length && continues ? `This scene continues directly from the last frame of Scene ${earlier.length}.` : '',
+    later.length ? `THE SCENES AFTER, IN ORDER (this scene must still lead into them):\n${later.map((t, i) => `Scene ${sceneNo + i + 1}: ${t}`).join('\n')}` : '',
+    redo ? `Scene ${sceneNo} is already made; this text is for a NEW VERSION of it. Keep what the scene is about unless the wish changes it.` : '',
+    fixes.length ? `WHAT WAS WRONG WITH THE VERSION MADE (write the text so it does not happen again): ${fixes.join(' ')}` : '',
     current.trim() ? `THE TEXT NOW: ${current.trim()}` : 'THE TEXT IS EMPTY NOW.',
   ];
   if (startPicture?.startsWith('data:')) {
