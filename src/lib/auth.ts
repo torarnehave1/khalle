@@ -136,7 +136,12 @@ export const sendMagicLink = async (email: string) => {
  * renders, so every existing and future fetch('/api/...') call is covered without editing each one.
  * Everything else (including the worker calls themselves) goes to the network unchanged.
  */
+let unauthorizedHandler: () => void = () => {};
+/** A Vegvisr service refused the stored login (401): show the sign-in screen again. */
+export const reportUnauthorized = () => unauthorizedHandler();
+
 export const installApiAuth = (onUnauthorized: () => void) => {
+  unauthorizedHandler = onUnauthorized;
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

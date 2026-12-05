@@ -239,42 +239,66 @@ async function toServerItems<T extends WithVideo>(history: T[]) {
   return { items, files, json: JSON.stringify(items) };
 }
 
-/** Rebuilds scenes from the server list: clip from this browser if it has it, else downloaded. */
-async function hydrate<T extends WithVideo>(items: ServerItem[]): Promise<T[]> {
-  const out: T[] = [];
-  const images = new Map<string, string>();
-  for (const item of items) {
-    const { clipFile, remoteUrl, sourceImageFile, castImageFile, ...rest } = item;
-    let videoUrl = '';
-    if (clipFile) {
-      const blob = (await localClip(item.id)) || (await getServerFile(clipFile).catch(() => null));
-      if (blob) videoUrl = URL.createObjectURL(blob);
-    } else if (remoteUrl) {
-      videoUrl = remoteUrl;
-    }
-    if (!videoUrl) continue; // clip missing on the server too: drop the scene rather than show a dead player
-    const scene: Record<string, unknown> = { ...rest, videoUrl };
-    if (sourceImageFile) {
-      let dataUrl = images.get(sourceImageFile);
-      if (dataUrl === undefined) {
-        dataUrl = await getServerFile(sourceImageFile).then(blobToDataUrl).catch(() => '');
-        images.set(sourceImageFile, dataUrl);
-        if (dataUrl) imageNames.set(dataUrl, sourceImageFile);
-      }
-      scene.sourceImage = dataUrl;
-    }
-    if (castImageFile) {
-      let dataUrl = images.get(castImageFile);
-      if (dataUrl === undefined) {
-        dataUrl = await getServerFile(castImageFile).then(blobToDataUrl).catch(() => '');
-        images.set(castImageFile, dataUrl);
-        if (dataUrl) imageNames.set(dataUrl, castImageFile);
-      }
-      if (dataUrl) scene.castImage = dataUrl;
-    }
-    out.push(scene as unknown as T);
+/** Clips downloaded at the same time when scenes come from the account. */
+const DOWNLOADS_AT_ONCE = 3;
+
+/** One scene from the server list: clip from this browser if it has it, else downloaded. */
+async function hydrateOne<T extends WithVideo>(item: ServerItem, images: Map<string, Promise<string>>): Promise<T | null> {
+  const { clipFile, remoteUrl, sourceImageFile, castImageFile, ...rest } = item;
+  let videoUrl = '';
+  if (clipFile) {
+    const blob = (await localClip(item.id)) || (await getServerFile(clipFile).catch(() => null));
+    if (blob) videoUrl = URL.createObjectURL(blob);
+  } else if (remoteUrl) {
+    videoUrl = remoteUrl;
   }
-  return out;
+  if (!videoUrl) return null;
+  const image = (name: string) => {
+    let p = images.get(name);
+    if (!p) {
+      p = getServerFile(name)
+        .then(blobToDataUrl)
+        .then((dataUrl) => {
+          imageNames.set(dataUrl, name);
+          return dataUrl;
+        })
+        .catch(() => '');
+      images.set(name, p);
+    }
+    return p;
+  };
+  const scene: Record<string, unknown> = { ...rest, videoUrl };
+  if (sourceImageFile) scene.sourceImage = await image(sourceImageFile);
+  if (castImageFile) {
+    const dataUrl = await image(castImageFile);
+    if (dataUrl) scene.castImage = dataUrl;
+  }
+  return scene as unknown as T;
+}
+
+/**
+ * Rebuilds scenes from the server list, a few downloads at a time. `onProgress` gets the scenes
+ * ready so far (in list order) after each one, so the app shows them while the rest download.
+ * A scene whose clip could not be fetched is returned in `failed`, never silently forgotten: it
+ * stays in the account and is fetched again on a later sync (2026-12-05).
+ */
+async function hydrate<T extends WithVideo>(
+  items: ServerItem[],
+  onProgress?: (ready: T[]) => void
+): Promise<{ scenes: T[]; failed: ServerItem[] }> {
+  const results: (T | null | undefined)[] = new Array(items.length);
+  const images = new Map<string, Promise<string>>();
+  let next = 0;
+  const ready = () => results.filter((r): r is T => !!r);
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await hydrateOne<T>(items[i], images).catch(() => null);
+      if (results[i]) onProgress?.(ready());
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DOWNLOADS_AT_ONCE, items.length) }, worker));
+  return { scenes: ready(), failed: items.filter((_, i) => !results[i]) };
 }
 
 /**
@@ -305,6 +329,10 @@ export function useStoryPersistence<T extends WithVideo>(
   onMergedRef.current = onMerged;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  /** Set while scenes are being fetched from the account and shown as they arrive. */
+  const pulling = useRef(false);
+  const retryTimer = useRef<number | null>(null);
+  const retries = useRef(0);
   const historyRef = useRef(history);
   historyRef.current = history;
 
@@ -333,12 +361,28 @@ export function useStoryPersistence<T extends WithVideo>(
       // Never synced from this browser: anything here counts as a local change, so it is kept.
       const changedHere = state.syncedHash ? (await sha(json)) !== state.syncedHash : current.length > 0;
       if (!changedHere || current.length === 0) {
-        const pulled = await hydrate<T>(serverList);
-        const pulledHash = await sha((await toServerItems(pulled)).json);
+        // Scenes made here while the pull runs are kept on top of the account's list.
+        const before = new Set(current.map((i) => i.id));
+        const withNewHere = (list: T[]) => {
+          const ids = new Set(list.map((i) => i.id));
+          return [...list, ...historyRef.current.filter((i) => !before.has(i.id) && !ids.has(i.id))];
+        };
+        pulling.current = true;
+        let result: { scenes: T[]; failed: ServerItem[] };
+        try {
+          result = await hydrate<T>(serverList, (ready) => {
+            applyingRemote.current = true;
+            onLoadedRef.current(withNewHere(ready));
+          });
+        } finally {
+          pulling.current = false;
+        }
+        const pulledHash = await sha((await toServerItems(result.scenes)).json);
         sync.current = { serverAt: server.updatedAt, syncedHash: pulledHash };
         await saveSyncState(sync.current);
         applyingRemote.current = true;
-        onLoadedRef.current(pulled);
+        onLoadedRef.current(withNewHere(result.scenes));
+        reportUnfetched(result.failed.length);
         return;
       }
       sync.current = { ...state, serverAt: server.updatedAt };
@@ -349,14 +393,26 @@ export function useStoryPersistence<T extends WithVideo>(
     const missing = serverList.filter((i) => !have.has(i.id) && !removed.current.has(i.id));
     let unrestored: ServerItem[] = [];
     if (missing.length) {
-      const extra = await hydrate<T>(missing);
-      if (extra.length && onMergedRef.current) {
+      pulling.current = true;
+      let result: { scenes: T[]; failed: ServerItem[] };
+      try {
+        result = await hydrate<T>(missing, (ready) => {
+          applyingRemote.current = true;
+          onMergedRef.current?.(ready);
+        });
+      } finally {
+        pulling.current = false;
+      }
+      reportUnfetched(result.failed.length);
+      if (result.scenes.length && onMergedRef.current) {
         applyingRemote.current = true;
-        onMergedRef.current(extra); // the list changes, which saves (and uploads) again
+        onMergedRef.current(result.scenes); // the list changes, which saves (and uploads) again
         return;
       }
       // Could not be loaded right now: their entries stay in the account untouched.
       unrestored = missing;
+    } else {
+      reportUnfetched(0);
     }
 
     const { items, files, json } = await toServerItems(current);
@@ -380,6 +436,31 @@ export function useStoryPersistence<T extends WithVideo>(
     await saveSyncState(sync.current);
   };
 
+  /**
+   * Scenes the account has but whose video could not be downloaded right now: say so (they are
+   * not lost) and try again later, a few times.
+   */
+  const reportUnfetched = (count: number) => {
+    if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+    if (!count) {
+      retries.current = 0;
+      return;
+    }
+    const again = retries.current < 5;
+    onErrorRef.current?.(
+      `${count} ${count === 1 ? 'video' : 'videos'} could not be downloaded from your account right now. ` +
+        `${count === 1 ? 'It is' : 'They are'} still saved there` +
+        (again ? '; Khalle tries again in a minute.' : '. Reload the page to try again.')
+    );
+    if (!again) return;
+    retries.current += 1;
+    retryTimer.current = window.setTimeout(() => {
+      retryTimer.current = null;
+      scheduleServerSync();
+    }, 60_000);
+  };
+
   const scheduleServerSync = () => {
     if (queued.current) return;
     queued.current = true;
@@ -390,6 +471,8 @@ export function useStoryPersistence<T extends WithVideo>(
         lastServerError.current = '';
         conflictRetries.current = 0;
       } catch (err: any) {
+        // 401: the sign-in screen is already opening (storyServer reports it); nothing to say here.
+        if (err instanceof StoryServerError && err.status === 401) return;
         // 409: the account changed meanwhile (or refused a shrinking list). Sync again: the next
         // round merges the account's version first.
         if (err instanceof StoryServerError && err.status === 409 && conflictRetries.current < 2) {
@@ -422,6 +505,7 @@ export function useStoryPersistence<T extends WithVideo>(
       });
     return () => {
       cancelled = true;
+      if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -440,7 +524,10 @@ export function useStoryPersistence<T extends WithVideo>(
     const timer = setTimeout(() => {
       saveStory(history, storedIds.current, removed.current)
         .catch((err) => onErrorRef.current?.(`Your scenes could not be saved in this browser: ${err?.message || err}`))
-        .finally(scheduleServerSync);
+        // While scenes stream in from the account, the pull itself syncs once it is done.
+        .finally(() => {
+          if (!pulling.current) scheduleServerSync();
+        });
     }, 400);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -7,7 +7,7 @@
  * - Each clip is a file `clip-<scene id>`; an uploaded photo used as a scene's source image is a
  *   file `img-<sha256>` so the same photo is stored once however many scenes use it.
  */
-import { getApiToken } from '../lib/auth';
+import { getApiToken, reportUnauthorized } from '../lib/auth';
 import { GEMINI_WORKER_BASE } from './gemini';
 
 export type ServerStory<T> = { history: T[] | null; updatedAt: number; boards?: unknown[] };
@@ -30,6 +30,8 @@ async function call(path: string, init: RequestInit = {}): Promise<Response> {
     headers: { ...(init.headers || {}), 'X-API-Token': token },
   });
   if (!res.ok) {
+    // The login expired: the sign-in screen opens (the browser copy of the stories is kept).
+    if (res.status === 401) reportUnauthorized();
     let message = `HTTP ${res.status}`;
     try {
       const body = await res.json();

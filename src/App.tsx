@@ -3562,6 +3562,30 @@ export default function App() {
     setIsPlaying(false);
   };
 
+  // Delete the part [from, to] of a scene (decision 2026-12-05: A). At the scene's start or end it
+  // is a trim; in the middle the scene becomes two scenes over the same clip, before and after the
+  // part (same model as Split here). The clip itself is never cut, so "Full clip" brings it back.
+  const handleDeletePart = (scene: GeneratedVideo, from: number, to: number) => {
+    const start = scene.trimStart ?? 0;
+    const end = scene.trimEnd ?? Number.POSITIVE_INFINITY;
+    const lo = Math.max(start, from);
+    const hi = Math.min(end, to);
+    if (hi <= lo + 0.05) return;
+    videoRef.current?.pause();
+    setIsPlaying(false);
+    if (lo <= start + 0.1 && hi >= end - 0.1) {
+      setErrorMessage('That is the whole scene. Use Delete scene to remove it.');
+      return;
+    }
+    if (lo <= start + 0.1) return handleTrimScene(scene, hi, scene.trimEnd);
+    if (hi >= end - 0.1) return handleTrimScene(scene, scene.trimStart, lo);
+    const firstId = `${scene.id}-split-${Date.now()}`;
+    const first: GeneratedVideo = { ...scene, id: firstId, trimEnd: lo, interactionId: undefined };
+    const second: GeneratedVideo = { ...scene, trimStart: hi, previousInteractionId: undefined };
+    const renumbered = replaceInStory(scene.id, [first, second]);
+    setCurrentVideo(renumbered?.find((s) => s.id === firstId) || first);
+  };
+
   const handleSpeedChange = (speed: number) => {
     setPlaybackSpeed(speed);
     if (videoRef.current) {
@@ -5481,6 +5505,7 @@ export default function App() {
                 trimEnd={currentVideo.trimEnd}
                 onTrim={(start, end) => handleTrimScene(currentVideo, start, end)}
                 onSplit={(at) => handleSplitScene(currentVideo, at)}
+                onDeletePart={(from, to) => handleDeletePart(currentVideo, from, to)}
               />
             )}
 

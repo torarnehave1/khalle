@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject, type PointerEvent as ReactPointerEvent } from 'react';
-import { Scissors, CornerDownRight, CornerDownLeft, RotateCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { Scissors, CornerDownRight, CornerDownLeft, RotateCcw, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Trash2, X } from 'lucide-react';
 import { formatSeconds } from '../lib/trimPlayback';
 import { grabThumbnails } from '../lib/frameGrab';
 
@@ -10,6 +10,8 @@ type Props = {
   trimEnd?: number;
   onTrim: (trimStart: number | undefined, trimEnd: number | undefined) => void;
   onSplit: (atSeconds: number) => void;
+  /** Remove [from, to] from the scene (the part the user does not want). */
+  onDeletePart: (from: number, to: number) => void;
 };
 
 const THUMBS = 10;
@@ -19,8 +21,10 @@ const FRAME = 1 / 30;
  * Edit the selected scene without re-encoding. Drag on the timeline (or use the step buttons /
  * arrow keys) to find a frame, then set where the scene starts and ends, or split it there.
  */
-export default function SceneEditBar({ videoRef, src, trimStart, trimEnd, onTrim, onSplit }: Props) {
+export default function SceneEditBar({ videoRef, src, trimStart, trimEnd, onTrim, onSplit, onDeletePart }: Props) {
   const [time, setTime] = useState(0);
+  /** Start of the part to delete, set with "Cut from here"; null when no part is being marked. */
+  const [cutFrom, setCutFrom] = useState<number | null>(null);
   const [length, setLength] = useState(NaN);
   const [thumbs, setThumbs] = useState<string[]>([]);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -59,6 +63,9 @@ export default function SceneEditBar({ videoRef, src, trimStart, trimEnd, onTrim
       v.removeEventListener('play', onPlay);
     };
   }, [videoRef, src]);
+
+  // A new clip, or the scene's segment changed: forget a half-marked part.
+  useEffect(() => setCutFrom(null), [src, trimStart, trimEnd]);
 
   // Thumbnail strip, built once per clip.
   useEffect(() => {
@@ -123,6 +130,8 @@ export default function SceneEditBar({ videoRef, src, trimStart, trimEnd, onTrim
   const end = trimEnd ?? length;
   const trimmed = trimStart !== undefined || trimEnd !== undefined;
   const insideSegment = time > start + 0.1 && time < end - 0.1;
+  const cutTo = cutFrom !== null ? Math.min(time, end) : null;
+  const cutValid = cutFrom !== null && cutTo !== null && cutTo > cutFrom + 0.1;
   const pct = (t: number) => (Number.isFinite(length) && length > 0 ? `${(Math.max(0, Math.min(length, t)) / length) * 100}%` : '0%');
 
   const btn =
@@ -165,6 +174,13 @@ export default function SceneEditBar({ videoRef, src, trimStart, trimEnd, onTrim
             className="absolute inset-y-0 border-y-2 border-emerald-500/80 pointer-events-none"
             style={{ left: pct(start), right: `calc(100% - ${pct(end)})` }}
           />
+          {/* The part marked for deletion: from the mark to the playhead */}
+          {cutFrom !== null && (
+            <div
+              className="absolute inset-y-0 bg-rose-600/60 border-x-2 border-rose-300 pointer-events-none"
+              style={{ left: pct(cutFrom), right: `calc(100% - ${pct(Math.max(cutFrom, cutTo ?? cutFrom))})` }}
+            />
+          )}
           {/* Playhead */}
           <div className="absolute inset-y-0 w-0.5 -ml-px bg-amber-300 shadow-[0_0_4px_rgba(0,0,0,0.8)] pointer-events-none" style={{ left: pct(time) }}>
             <div className="absolute -top-0.5 -left-[5px] w-3 h-2 bg-amber-300 rounded-b-sm" />
@@ -195,7 +211,9 @@ export default function SceneEditBar({ videoRef, src, trimStart, trimEnd, onTrim
           </button>
         </div>
         <span className="text-slate-500">
-          Plays {formatSeconds(start)}–{formatSeconds(end)}
+          {cutFrom === null
+            ? `Plays ${formatSeconds(start)}–${formatSeconds(end)}`
+            : `Cut from ${formatSeconds(cutFrom)}: move to where the part you don't want ends`}
         </span>
         <div className="flex flex-wrap items-center gap-1.5 ml-auto">
           <button
@@ -225,6 +243,41 @@ export default function SceneEditBar({ videoRef, src, trimStart, trimEnd, onTrim
           >
             <Scissors className="w-3 h-3" /> Split here
           </button>
+          {cutFrom === null ? (
+            <button
+              type="button"
+              className={`${btn} border-rose-700/60 bg-rose-950/40 text-rose-200 hover:bg-rose-900/50`}
+              title="Mark where the part you don't want starts, then move to where it ends"
+              disabled={time < start - 0.05 || time >= end - 0.1}
+              onClick={() => setCutFrom(Math.max(start, time))}
+            >
+              <Trash2 className="w-3 h-3" /> Cut from here
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`${btn} border-rose-500 bg-rose-700 text-white hover:bg-rose-600`}
+                title="Delete the red part. The scene becomes two scenes: before and after it."
+                disabled={!cutValid}
+                onClick={() => {
+                  if (cutFrom === null || cutTo === null) return;
+                  setCutFrom(null);
+                  onDeletePart(cutFrom, cutTo);
+                }}
+              >
+                <Trash2 className="w-3 h-3" /> Delete {cutValid ? `${formatSeconds(cutFrom!)}–${formatSeconds(cutTo!)}` : 'to here'}
+              </button>
+              <button
+                type="button"
+                className={`${btn} border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200`}
+                title="Keep the scene as it is"
+                onClick={() => setCutFrom(null)}
+              >
+                <X className="w-3 h-3" /> Cancel
+              </button>
+            </>
+          )}
           {trimmed && (
             <button
               type="button"
