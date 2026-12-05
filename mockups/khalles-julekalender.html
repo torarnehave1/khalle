@@ -90,14 +90,16 @@ footer{padding:0 max(5vw,16px) 32px;color:var(--muted);font-size:13px;text-align
 const YEAR=2026;
 const BASE='https://vegvisr.imgix.net/';
 const ORDER=[13,7,21,2,18,10,5,24,15,1,9,20,16,3,12,23,6,19,11,22,8,14,4,17];
-// Videoer fra albumet Khalle med taggen KHALLENDER. Samme liste som i admin-noden i grafen.
-const VIDEOS=[
+// Videoene hentes fra det delte albumet JULEKHALlENDER2026 hver gang siden åpnes.
+// Listen under brukes bare hvis albumet ikke kan leses (nett nede o.l.).
+const ALBUM='https://photos-api.vegvisr.org/list-r2-images?share=3610a6f9-56fc-4f1a-bf3d-c07ad4c9202a';
+const FALLBACK=[
  {key:'1796140613692-1.mp4',name:'1 Desember 2026',tags:['khallender']},
  {key:'1796419894680-1.mp4',name:'2 Desember 2026',tags:['KHallender']},
  {key:'1796420009220-1.mp4',name:'3 desember 2026',tags:['Khallender']},
  {key:'1796420134117-1.mp4',name:'4 Desember 2026',tags:['Khallender']},
  {key:'1796466681301-1.mp4',name:'5 Desember',tags:['KHALLENDER']},
- {key:'1796487812575-1.mp4',name:'6 Desember PLANLAGT',tags:['KHALLENDER']}
+ {key:'1796487812575-1.mp4',name:'6 Desember',tags:['KHALLENDER']}
 ];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const PLAY='<svg viewBox="0 0 10 12"><path d="M0 0l10 6-10 6z"/></svg>';
@@ -111,13 +113,20 @@ function openUpTo(now){
 }
 const today=openUpTo(new Date());
 
-const byDay={};
-for(const v of VIDEOS){
-  if(!v.tags.some(t=>t.toLowerCase()==='khallender'))continue;
-  const m=v.name.match(/^\s*(\d{1,2})\.?\s*desember/i);const d=m?+m[1]:0;
-  if(d<1||d>24)continue;
-  if(!byDay[d]||v.key>byDay[d].key)byDay[d]=v;
+let byDay={};
+function index(list){
+  const out={};
+  for(const v of list){
+    const key=String(v.key||''),name=String(v.name||''),tags=Array.isArray(v.tags)?v.tags.map(String):[];
+    if(!/\.(mp4|m4v|webm|mov)$/i.test(key))continue;
+    if(!tags.some(t=>t.toLowerCase()==='khallender'))continue;
+    const m=name.match(/^\s*(\d{1,2})\.?\s*desember/i);const d=m?+m[1]:0;
+    if(d<1||d>24)continue;
+    if(!out[d]||key>out[d].key)out[d]={key,name};
+  }
+  return out;
 }
+byDay=index(FALLBACK);
 
 const STORE='khalle-jul-'+YEAR;
 let opened=new Set();
@@ -148,7 +157,7 @@ function render(){
 function play(d){
   const v=byDay[d];if(!v)return;
   const vid=document.getElementById('dlgVideo');
-  vid.src=BASE+v.key;
+  vid.src=BASE+encodeURIComponent(v.key);
   document.getElementById('dlgT').textContent='Luke '+d;
   const g=document.getElementById('dlg');if(g.showModal)g.showModal();
   vid.play().catch(()=>{});
@@ -172,6 +181,10 @@ document.getElementById('dlgClose').addEventListener('click',closeDlg);
 document.getElementById('dlg').addEventListener('click',e=>{if(e.target.id==='dlg')closeDlg()});
 document.getElementById('dlg').addEventListener('close',()=>document.getElementById('dlgVideo').pause());
 render();
+fetch(ALBUM,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(r.status)).then(j=>{
+  if(!Array.isArray(j?.images))return;
+  byDay=index(j.images);render();
+}).catch(()=>{});
 }
 </script>
 </body>

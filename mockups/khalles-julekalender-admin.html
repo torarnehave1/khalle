@@ -118,13 +118,13 @@ dialog::backdrop{background:#2a0508cc}
     <div class="cols" style="margin-top:22px">
       <section class="panel">
         <h2>Lukene fra albumet</h2>
-        <p>Funnet i <b>Khalle</b> med taggen KHALLENDER, koblet på datoen i tittelen.</p>
+        <p>Funnet i det delte albumet <b>JULEKHALlENDER2026</b> med taggen KHALLENDER, koblet på datoen i tittelen. <span id="load"></span></p>
         <table class="stack"><thead><tr><th>Luke</th><th>Tittel</th><th>Fil</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table>
       </section>
       <section class="panel">
         <h2>Slik kobles en video til en luke</h2>
         <ol>
-          <li>Videoen ligger i albumet <b>Khalle</b>.</li>
+          <li>Videoen ligger i det delte albumet <b>JULEKHALlENDER2026</b> (den kan ligge i Khalle samtidig). Den offentlige siden henter albumet hver gang den åpnes.</li>
           <li>Den har taggen <code>KHALLENDER</code>. Store og små bokstaver teller ikke (<code>Khallender</code>, <code>KHallender</code> virker også).</li>
           <li>Tittelen starter med dagen: <code>5 Desember</code> eller <code>5 desember 2026</code> gir luke 5.</li>
           <li>Står <code>PLANLAGT</code> i tittelen, er videoen et utkast: luken vises, men merkes som planlagt for deg.</li>
@@ -151,17 +151,9 @@ dialog::backdrop{background:#2a0508cc}
 <script>
 {
 const ORDER=[13,7,21,2,18,10,5,24,15,1,9,20,16,3,12,23,6,19,11,22,8,14,4,17];
-// Videoer fra albumet Khalle med taggen KHALLENDER. Samme liste som i den offentlige kalender-noden.
-const VIDEOS=[
- {key:'1796140613692-1.mp4',name:'1 Desember 2026',tags:['khallender','Julekhallender']},
- {key:'1796419894680-1.mp4',name:'2 Desember 2026',tags:['KHallender','Julekhallender']},
- {key:'1796420009220-1.mp4',name:'3 desember 2026',tags:['Khallender','JuleKhallender']},
- {key:'1796420134117-1.mp4',name:'4 Desember 2026',tags:['Khallender','JuleKhallender']},
- {key:'1796466681301-1.mp4',name:'5 Desember',tags:['KHALLENDER','JULEKHALLENDER']},
- {key:'1796487812575-1.mp4',name:'6 Desember PLANLAGT',tags:['KHALLENDER','JULEKHALLENDER']},
- {key:'1796419275935-1.mp4',name:'Ikke fastsatt dato',tags:['Khallender','JuleKhallender']},
- {key:'1796460120611-1.mp4',name:'Ikke fast satt dato',tags:['Khallender','JuleKhallender']}
-];
+// Videoene hentes fra det delte albumet JULEKHALlENDER2026, samme kilde som den offentlige siden.
+const ALBUM='https://photos-api.vegvisr.org/list-r2-images?share=3610a6f9-56fc-4f1a-bf3d-c07ad4c9202a';
+let VIDEOS=[];let loadState='Henter albumet …';
 const _n=new Date();const TODAY=(_n.getFullYear()===2026&&_n.getMonth()===11)?Math.min(_n.getDate(),24):(_n<new Date(2026,11,1)?1:24);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const PLAY='<svg viewBox="0 0 10 12"><path d="M0 0l10 6-10 6z"/></svg>';
@@ -170,6 +162,8 @@ let view=TODAY;const opened=new Set();const manual={};
 function build(){
   const byDay={},undated=[];
   for(const v of VIDEOS){
+    v.tags=Array.isArray(v.tags)?v.tags.map(String):[];v.name=String(v.name||'');v.key=String(v.key||'');
+    if(!/\.(mp4|m4v|webm|mov)$/i.test(v.key))continue;
     if(!v.tags.some(t=>t.toLowerCase()==='khallender'))continue;
     const m=v.name.match(/^\s*(\d{1,2})\.?\s*desember/i);
     const d=manual[v.key]||(m?+m[1]:0);
@@ -181,6 +175,7 @@ function build(){
 
 function render(){
   const{byDay,undated}=build();
+  document.getElementById('load').textContent=loadState;
   document.getElementById('dayOut').textContent=view+'. desember';
   document.getElementById('grid').innerHTML=ORDER.map(d=>{
     const v=byDay[d];const isOpen=opened.has(d)&&d<=view;
@@ -219,7 +214,7 @@ function show(d,v){
   document.getElementById('dlgT').textContent='Luke '+d;
   document.getElementById('dlgV').textContent=v.name;
   document.getElementById('dlgMeta').innerHTML=`<code>${esc(v.key)}</code> ${v.planned?'<span class="pill p-plan">Planlagt</span>':'<span class="pill p-ok">Klar</span>'}`;
-  const vid=document.getElementById('dlgVideo');vid.src='https://vegvisr.imgix.net/'+v.key;
+  const vid=document.getElementById('dlgVideo');vid.src='https://vegvisr.imgix.net/'+encodeURIComponent(v.key);
   const g=document.getElementById('dlg');if(g.showModal)g.showModal();vid.play().catch(()=>{});
 }
 
@@ -229,7 +224,7 @@ document.getElementById('grid').addEventListener('click',e=>{
   const v=build().byDay[d];opened.add(d);render();
   if(v)setTimeout(()=>show(d,v),650);
 });
-document.getElementById('tray').addEventListener('change',e=>{const s=e.target.closest('select');if(!s||!s.value)return;manual[s.dataset.k]=+s.value;render();document.getElementById('hint').textContent='Gi videoen tittelen «'+s.value+' Desember» i albumet Khalle, så kommer den i luke '+s.value+' på den offentlige siden. Valget her lagres ikke.'});
+document.getElementById('tray').addEventListener('change',e=>{const s=e.target.closest('select');if(!s||!s.value)return;manual[s.dataset.k]=+s.value;render();document.getElementById('hint').textContent='Gi videoen tittelen «'+s.value+' Desember» i albumet JULEKHALlENDER2026, så kommer den i luke '+s.value+' på den offentlige siden. Valget her lagres ikke.'});
 const r=document.getElementById('day');r.value=view;
 r.addEventListener('input',()=>{view=+r.value;render()});
 document.getElementById('reset').addEventListener('click',()=>{view=TODAY;r.value=view;render()});
@@ -238,6 +233,9 @@ document.getElementById('dlg').addEventListener('close',()=>document.getElementB
 document.getElementById('dlg').addEventListener('click',e=>{if(e.target.id==='dlg')e.target.close()});
 for(let d=1;d<TODAY;d++)opened.add(d);
 render();
+fetch(ALBUM,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject('HTTP '+r.status)).then(j=>{
+  VIDEOS=Array.isArray(j?.images)?j.images:[];loadState=VIDEOS.length+' filer i albumet.';render();
+}).catch(e=>{loadState='Kunne ikke lese albumet ('+e+').';render()});
 }
 </script>
 </body>
