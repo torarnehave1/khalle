@@ -2805,7 +2805,7 @@ export default function App() {
     );
   };
   const confirmDeleteStory = (storyId: string, name: string, count: number) => {
-    if (confirm(`Delete the story "${name}" and its ${count} ${count === 1 ? 'scene' : 'scenes'}? The videos are removed from your account too. This can't be undone.`)) {
+    if (confirm(`Delete the story "${name}" and its ${count} ${count === 1 ? 'scene' : 'scenes'}? They are removed from your stories. This can't be undone in the app.`)) {
       handleDeleteStory(storyId);
     }
   };
@@ -2815,7 +2815,7 @@ export default function App() {
       confirmDeleteStory(scene.storyId || scene.id, storyName(storyScenes), 1);
       return;
     }
-    if (confirm(`Delete Scene ${n}? Its video is removed from your account too. This can't be undone.`)) handleDeleteScene(scene);
+    if (confirm(`Delete Scene ${n}? It is removed from your story. This can't be undone in the app.`)) handleDeleteScene(scene);
   };
 
   // Apply corrections and re-take the scene
