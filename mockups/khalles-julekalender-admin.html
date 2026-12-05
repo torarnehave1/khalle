@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Julekalender – admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: varm, leken, for barn og familie – en kalender man gleder seg til hver morgen.
+   IDEA: et tremalt adventsskap i snøen med 24 små dører i blandet rekkefølge.
+   PICTURE: selve skapet med dørene er bildet; dagens luke gløder, åpne luker viser videoen.
+   COLOUR and TYPE: julerød grunn, snøhvite dører, Khalle-grønn som aksent; Fredoka + Nunito.
+   LAYOUT: liten tittel, skapet øverst og bredt, datovelger for forhåndsvisning, så koblingsreglene. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#9e1f2b,#4a0d14);--bg2:light-dark(#7c1520,#30080d);
+  --door:light-dark(#fffaf2,#f1e9dc);--doorInk:#5a1a20;--ink:#fff8f0;--muted:light-dark(#ffd9d2,#e8b9b2);
+  --green:#7cc443;--greenDeep:#2f6b1e;--gold:#f6c64a;--panel:light-dark(#fffaf2,#1f0a0e);--panelInk:light-dark(#3a1216,#f7e9e4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+header.band{padding-bottom:12px;position:relative;overflow:hidden}
+.snow{position:absolute;inset:0;pointer-events:none;opacity:.55}
+h1{font:700 clamp(32px,6vw,52px)/1.05 Fredoka,sans-serif;margin:0 0 6px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:62ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:18px}
+.chip{display:inline-flex;align-items:center;gap:8px;background:var(--bg2);border-radius:999px;padding:6px 14px;font-weight:600;font-size:14px}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+/* skapet */
+.cab{background:linear-gradient(180deg,#6b3b22,#4e2814);border-radius:22px;padding:clamp(12px,2.4vw,26px);box-shadow:0 20px 40px #0006,inset 0 2px 0 #ffffff22;position:relative}
+.cab::before{content:"";position:absolute;left:8%;right:8%;top:-14px;height:28px;border-radius:14px;background:radial-gradient(circle at 12px 50%,#fff 0 9px,transparent 10px) 0 0/36px 28px repeat-x;opacity:.95}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(8px,1.4vw,16px)}
+.cell{aspect-ratio:4/5;position:relative;perspective:900px;border-radius:12px}
+.inside{position:absolute;inset:0;border-radius:12px;overflow:hidden;background:radial-gradient(circle at 50% 40%,#3d7f22,#16300d);display:grid;place-items:center;text-align:center;padding:8px;color:#fff}
+.inside .play{width:44px;height:44px;border-radius:50%;background:#ffffffe6;display:grid;place-items:center;box-shadow:0 4px 12px #0005}
+.inside .play svg{width:18px;height:18px;margin-left:3px;fill:var(--greenDeep)}
+.inside small{display:block;font-size:13px;line-height:1.2;margin-top:6px;font-weight:700}
+.inside.empty{background:repeating-linear-gradient(45deg,#3b1d12,#3b1d12 8px,#45241a 8px,#45241a 16px);color:#e8c9b8}
+.door{position:absolute;inset:0;border:0;border-radius:12px;background:var(--door);color:var(--doorInk);cursor:pointer;transform-origin:left center;transition:transform .7s cubic-bezier(.3,.7,.3,1),box-shadow .3s;box-shadow:0 3px 0 #0002,inset 0 0 0 3px #e8d5bf;font:inherit;padding:0;display:grid;place-items:center}
+.door:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.door .n{font:700 clamp(24px,4.6vw,46px)/1 Fredoka,sans-serif}
+.door .knob{position:absolute;right:10%;top:50%;width:8px;height:8px;border-radius:50%;background:#c9a46a}
+.door .tag{position:absolute;bottom:7px;left:0;right:0;font-size:13px;font-weight:700;text-align:center;opacity:.8}
+.cell.open .door{transform:rotateY(-108deg);box-shadow:none}
+.cell.today .door{box-shadow:0 0 0 3px var(--gold),0 0 26px 6px #f6c64aaa;animation:pulse 1.6s ease-in-out infinite}
+.cell.locked .door{cursor:not-allowed}
+.cell.locked .door .n{opacity:.55}
+.cell.planned .door{background:repeating-linear-gradient(135deg,var(--door),var(--door) 10px,#fbeedd 10px,#fbeedd 20px)}
+.cell.missing .door{background:#efe3d3}
+.cell.d24 .door{background:radial-gradient(circle at 50% 35%,#fff7da,#f6d37a);}
+.cell.d24 .door .n{color:#8a3b00}
+@keyframes pulse{50%{box-shadow:0 0 0 3px var(--gold),0 0 36px 12px #f6c64acc}}
+@media (prefers-reduced-motion:reduce){.door{transition:none}.cell.today .door{animation:none}}
+/* tidsmaskin */
+.ctrl{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin:22px 0 0;background:var(--bg2);border-radius:16px;padding:14px 18px}
+.ctrl label{font-weight:700}
+.ctrl input[type=range]{flex:1 1 220px;accent-color:var(--gold);height:44px}
+.ctrl output{font:600 20px Fredoka,sans-serif;white-space:nowrap;min-width:9ch}
+button.btn{font:700 15px Nunito,sans-serif;border:0;border-radius:999px;padding:0 18px;min-height:44px;background:var(--gold);color:#4a2200;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px #ffffff55}
+/* paneler */
+.cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px}
+.panel{background:var(--panel);color:var(--panelInk);border-radius:18px;padding:clamp(16px,2.4vw,26px)}
+.panel h2{font:600 24px/1.15 Fredoka,sans-serif;margin:0 0 10px}
+.panel p{margin:0 0 12px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #c9a46a44;vertical-align:top}
+th{font-size:13px;opacity:.75}
+td.num{text-align:right;font-weight:700;white-space:nowrap}
+.pill{display:inline-block;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:700;white-space:nowrap}
+.p-ok{background:#d8f1c6;color:#21500f}.p-plan{background:#fde8b3;color:#6b4300}.p-none{background:#f3d4d4;color:#7a1d1d}
+ol{margin:0;padding-left:1.2em}ol li{margin-bottom:8px}
+code{background:#c9a46a33;border-radius:5px;padding:0 5px;font-size:14px;overflow-wrap:anywhere}
+.tray{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
+.card{display:flex;gap:10px;align-items:center;background:#c9a46a22;border-radius:12px;padding:10px 12px;flex:1 1 220px}
+.card .thumb{width:46px;height:58px;border-radius:8px;background:radial-gradient(circle,#3d7f22,#16300d);display:grid;place-items:center;flex:none}
+.card .thumb svg{width:14px;fill:#fff}
+.card select{font:16px Nunito,sans-serif;min-height:44px;border-radius:10px;border:1px solid #c9a46a;background:var(--panel);color:var(--panelInk);padding:0 8px;width:100%}
+.note{font-size:13px;opacity:.75;margin-top:10px}
+/* video-vindu */
+dialog{border:0;border-radius:20px;padding:0;max-width:min(560px,94vw);width:100%;background:var(--panel);color:var(--panelInk);box-shadow:0 30px 80px #000a}
+dialog::backdrop{background:#2a0508cc}
+.vid{aspect-ratio:9/16;max-height:62vh;margin:0 auto;background:radial-gradient(circle at 50% 40%,#3d7f22,#102508);display:grid;place-items:center;color:#fff;text-align:center;padding:20px;border-radius:20px 20px 0 0}
+.vid .big{width:76px;height:76px;border-radius:50%;background:#fff;display:grid;place-items:center;margin:0 auto 12px}
+.vid .big svg{width:30px;margin-left:5px;fill:var(--greenDeep)}
+.dlg-body{padding:18px 22px 22px}
+.dlg-body h3{font:600 26px/1.1 Fredoka,sans-serif;margin:0 0 6px}
+.dlg-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.door .tag{display:none}.inside small{font-size:12px}
+  table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;opacity:.7}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+  <svg class="snow" aria-hidden="true" width="100%" height="100%"><defs><pattern id="sn" width="90" height="90" patternUnits="userSpaceOnUse"><circle cx="12" cy="18" r="2.2" fill="#fff"/><circle cx="58" cy="9" r="1.5" fill="#fff"/><circle cx="40" cy="52" r="2.6" fill="#fff"/><circle cx="80" cy="66" r="1.8" fill="#fff"/><circle cx="20" cy="78" r="1.3" fill="#fff"/></pattern></defs><rect width="100%" height="100%" fill="url(#sn)"/></svg>
+  <div class="wrap" style="position:relative">
+    <h1>Julekalender – admin</h1>
+    <p class="lead">Bare for deg. Her ser du alle lukene, kan forhåndsvise hvilken som helst dato og se hvilke videoer som mangler. Den offentlige kalenderen er <a href="https://khallesjulekalender.vegr.ai/" style="color:#fff">khallesjulekalender.vegr.ai</a>.</p>
+    <div class="bar" id="legend"></div>
+  </div>
+</header>
+
+<main class="band" style="padding-top:20px">
+  <div class="wrap">
+    <div class="cab"><div class="grid" id="grid"></div></div>
+
+    <div class="ctrl">
+      <label for="day">Forhåndsvis som dato</label>
+      <input id="day" type="range" min="1" max="24" step="1">
+      <output id="dayOut" for="day"></output>
+      <button class="btn ghost" id="reset" type="button">I dag</button>
+    </div>
+    <p class="note" style="color:var(--muted)">Forhåndsvisningen her påvirker ikke den offentlige siden. Der går lukene etter dagens dato.</p>
+
+    <div class="cols" style="margin-top:22px">
+      <section class="panel">
+        <h2>Lukene fra albumet</h2>
+        <p>Funnet i <b>Khalle</b> med taggen KHALLENDER, koblet på datoen i tittelen.</p>
+        <table class="stack"><thead><tr><th>Luke</th><th>Tittel</th><th>Fil</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table>
+      </section>
+      <section class="panel">
+        <h2>Slik kobles en video til en luke</h2>
+        <ol>
+          <li>Videoen ligger i albumet <b>Khalle</b>.</li>
+          <li>Den har taggen <code>KHALLENDER</code>. Store og små bokstaver teller ikke (<code>Khallender</code>, <code>KHallender</code> virker også).</li>
+          <li>Tittelen starter med dagen: <code>5 Desember</code> eller <code>5 desember 2026</code> gir luke 5.</li>
+          <li>Står <code>PLANLAGT</code> i tittelen, er videoen et utkast: luken vises, men merkes som planlagt for deg.</li>
+          <li>Flere videoer på samme dag: den nyeste vinner.</li>
+        </ol>
+        <h2 style="margin-top:18px">Uten dato <span id="trayN"></span></h2>
+        <p>Tagget KHALLENDER, men tittelen har ingen dag. Velg en luke for å se hvilken tittel videoen må få i albumet:</p>
+        <div class="tray" id="tray"></div>
+        <p class="note" id="hint" aria-live="polite"></p>
+      </section>
+    </div>
+  </div>
+</main>
+
+<dialog id="dlg" aria-labelledby="dlgT">
+  <video id="dlgVideo" controls playsinline preload="auto" style="display:block;width:100%;max-height:62vh;background:#000;border-radius:20px 20px 0 0"></video>
+  <div class="dlg-body">
+    <h3 id="dlgT"></h3><p id="dlgV" style="margin:0 0 6px"></p>
+    <div id="dlgMeta"></div>
+    <div class="dlg-row"><button class="btn" id="dlgClose" type="button">Lukk</button></div>
+  </div>
+</dialog>
+
+<script>
+{
+const ORDER=[13,7,21,2,18,10,5,24,15,1,9,20,16,3,12,23,6,19,11,22,8,14,4,17];
+// Videoer fra albumet Khalle med taggen KHALLENDER. Samme liste som i den offentlige kalender-noden.
+const VIDEOS=[
+ {key:'1796140613692-1.mp4',name:'1 Desember 2026',tags:['khallender','Julekhallender']},
+ {key:'1796419894680-1.mp4',name:'2 Desember 2026',tags:['KHallender','Julekhallender']},
+ {key:'1796420009220-1.mp4',name:'3 desember 2026',tags:['Khallender','JuleKhallender']},
+ {key:'1796420134117-1.mp4',name:'4 Desember 2026',tags:['Khallender','JuleKhallender']},
+ {key:'1796466681301-1.mp4',name:'5 Desember',tags:['KHALLENDER','JULEKHALLENDER']},
+ {key:'1796487812575-1.mp4',name:'6 Desember PLANLAGT',tags:['KHALLENDER','JULEKHALLENDER']},
+ {key:'1796419275935-1.mp4',name:'Ikke fastsatt dato',tags:['Khallender','JuleKhallender']},
+ {key:'1796460120611-1.mp4',name:'Ikke fast satt dato',tags:['Khallender','JuleKhallender']}
+];
+const _n=new Date();const TODAY=(_n.getFullYear()===2026&&_n.getMonth()===11)?Math.min(_n.getDate(),24):(_n<new Date(2026,11,1)?1:24);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PLAY='<svg viewBox="0 0 10 12"><path d="M0 0l10 6-10 6z"/></svg>';
+let view=TODAY;const opened=new Set();const manual={};
+
+function build(){
+  const byDay={},undated=[];
+  for(const v of VIDEOS){
+    if(!v.tags.some(t=>t.toLowerCase()==='khallender'))continue;
+    const m=v.name.match(/^\s*(\d{1,2})\.?\s*desember/i);
+    const d=manual[v.key]||(m?+m[1]:0);
+    if(d>=1&&d<=24){const prev=byDay[d];if(!prev||v.key>prev.key)byDay[d]={...v,planned:/planlagt/i.test(v.name)}}
+    else undated.push(v);
+  }
+  return{byDay,undated};
+}
+
+function render(){
+  const{byDay,undated}=build();
+  document.getElementById('dayOut').textContent=view+'. desember';
+  document.getElementById('grid').innerHTML=ORDER.map(d=>{
+    const v=byDay[d];const isOpen=opened.has(d)&&d<=view;
+    const cls=['cell','d'+d];
+    if(isOpen)cls.push('open');
+    if(d>view)cls.push('locked');else if(!isOpen&&d===view)cls.push('today');
+    if(v&&v.planned)cls.push('planned');
+    if(!v)cls.push('missing');
+    const tag=d>view?(v?'Åpnes '+d+'. des':'Ingen video'):(v?(v.planned?'Planlagt':'Åpne'):'Ingen video');
+    const inside=v?`<div class="inside"><div><div class="play" style="margin:0 auto">${PLAY}</div><small>${esc(v.name)}</small></div></div>`:`<div class="inside empty"><small>Ingen video ennå</small></div>`;
+    const label=`Luke ${d}. `+(d>view?'Låst til '+d+'. desember':v?esc(v.name):'Ingen video');
+    return `<div class="${cls.join(' ')}">${inside}<button class="door" data-d="${d}" aria-label="${label}" ${isOpen?'tabindex="-1"':''}><span class="n">${d}</span><span class="knob"></span><span class="tag">${tag}</span></button></div>`
+  }).join('');
+  for(const c of document.querySelectorAll('.cell.open .inside'))c.addEventListener('click',()=>{const d=+c.nextElementSibling.dataset.d;show(d,byDay[d])});
+
+  const ok=Object.keys(byDay).length;
+  document.getElementById('legend').innerHTML=
+    `<span class="chip"><span class="dot" style="background:var(--gold)"></span>Dagens luke</span>`+
+    `<span class="chip"><span class="dot" style="background:var(--green)"></span>${ok} av 24 har video</span>`+
+    `<span class="chip"><span class="dot" style="background:#efe3d3"></span>${24-ok} mangler</span>`+
+    `<span class="chip"><span class="dot" style="background:#fde8b3"></span>${Object.values(byDay).filter(v=>v.planned).length} planlagt</span>`;
+
+  let rows='';
+  for(let d=1;d<=24;d++){const v=byDay[d];
+    if(!v&&d>Math.max(TODAY+3,...Object.keys(byDay).map(Number)))continue;
+    rows+=`<tr><td class="num">${d}</td><td>${v?esc(v.name):'—'}</td><td>${v?'<code>'+esc(v.key)+'</code>':''}</td><td>${v?(v.planned?'<span class="pill p-plan">Planlagt</span>':'<span class="pill p-ok">Klar</span>'):'<span class="pill p-none">Mangler video</span>'}</td></tr>`}
+  rows+=`<tr><td class="num">…24</td><td>Resten av lukene</td><td></td><td><span class="pill p-none">Mangler video</span></td></tr>`;
+  document.getElementById('rows').innerHTML=rows;
+
+  document.getElementById('trayN').textContent='('+undated.length+')';
+  const free=[];for(let d=1;d<=24;d++)if(!byDay[d])free.push(d);
+  document.getElementById('tray').innerHTML=undated.length?undated.map(v=>`<div class="card"><div class="thumb">${PLAY}</div><div style="flex:1"><b>${esc(v.name)}</b><br><code style="font-size:12px">${esc(v.key)}</code><select data-k="${esc(v.key)}" aria-label="Velg luke for ${esc(v.name)}"><option value="">Velg luke …</option>${free.map(d=>`<option value="${d}">Luke ${d}</option>`).join('')}</select></div></div>`).join(''):'<p class="note">Alle videoene har en luke.</p>';
+}
+
+function show(d,v){
+  document.getElementById('dlgT').textContent='Luke '+d;
+  document.getElementById('dlgV').textContent=v.name;
+  document.getElementById('dlgMeta').innerHTML=`<code>${esc(v.key)}</code> ${v.planned?'<span class="pill p-plan">Planlagt</span>':'<span class="pill p-ok">Klar</span>'}`;
+  const vid=document.getElementById('dlgVideo');vid.src='https://vegvisr.imgix.net/'+v.key;
+  const g=document.getElementById('dlg');if(g.showModal)g.showModal();vid.play().catch(()=>{});
+}
+
+document.getElementById('grid').addEventListener('click',e=>{
+  const b=e.target.closest('.door');if(!b)return;const d=+b.dataset.d;
+  if(d>view){b.animate?.([{transform:'translateX(0)'},{transform:'translateX(-4px)'},{transform:'translateX(4px)'},{transform:'translateX(0)'}],{duration:260});return}
+  const v=build().byDay[d];opened.add(d);render();
+  if(v)setTimeout(()=>show(d,v),650);
+});
+document.getElementById('tray').addEventListener('change',e=>{const s=e.target.closest('select');if(!s||!s.value)return;manual[s.dataset.k]=+s.value;render();document.getElementById('hint').textContent='Gi videoen tittelen «'+s.value+' Desember» i albumet Khalle, så kommer den i luke '+s.value+' på den offentlige siden. Valget her lagres ikke.'});
+const r=document.getElementById('day');r.value=view;
+r.addEventListener('input',()=>{view=+r.value;render()});
+document.getElementById('reset').addEventListener('click',()=>{view=TODAY;r.value=view;render()});
+document.getElementById('dlgClose').addEventListener('click',()=>document.getElementById('dlg').close());
+document.getElementById('dlg').addEventListener('close',()=>document.getElementById('dlgVideo').pause());
+document.getElementById('dlg').addEventListener('click',e=>{if(e.target.id==='dlg')e.target.close()});
+for(let d=1;d<TODAY;d++)opened.add(d);
+render();
+}
+</script>
+</body>
+</html>
