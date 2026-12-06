@@ -40,12 +40,14 @@ type Props = {
   onUse?: (dataUrl: string, destinationId: string) => void;
   /** Set for video mode (see AlbumVideoPick); `destinations` and `onUse` are then not used. */
   videoPick?: AlbumVideoPick;
+  /** The picture is handed back as it is, not put on white (the size picture does that itself). */
+  keepTransparency?: boolean;
 };
 
 const LAST_ALBUM = 'khalle:lastAlbum';
 
 /** "From my albums": pick a picture from the user's Vegvisr photo albums. */
-export default function AlbumPicker({ destinations, initial, onClose, onUse, videoPick }: Props) {
+export default function AlbumPicker({ destinations, initial, onClose, onUse, videoPick, keepTransparency }: Props) {
   const [albums, setAlbums] = useState<AlbumSummary[] | null>(null);
   const [album, setAlbum] = useState<string>(() => {
     try {
@@ -132,7 +134,7 @@ export default function AlbumPicker({ destinations, initial, onClose, onUse, vid
         v.pause();
         onUse?.(videoFrameAsDataUrl(v), dest);
       } else {
-        onUse?.(await albumPictureAsDataUrl(picked.url), dest);
+        onUse?.(await albumPictureAsDataUrl(picked.url, keepTransparency), dest);
       }
     } catch (e: any) {
       setError(`${videoPick ? 'The video' : picked.isVideo ? 'The frame' : 'The picture'} could not be taken: ${e?.message || e}`);

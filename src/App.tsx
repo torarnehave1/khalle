@@ -6,6 +6,7 @@ import {
   Download,
   Sparkles,
   Upload,
+  Scaling,
   Maximize2,
   Sliders,
   Film,
@@ -89,6 +90,7 @@ import { useStoryPersistence } from './lib/storyStore';
 import { useBoards } from './lib/boardStore';
 import StoryBoard from './components/StoryBoard';
 import AlbumPicker from './components/AlbumPicker';
+import SizePictureModal from './components/SizePictureModal';
 import PromptReview, { type PromptReviewData } from './components/PromptReview';
 import { pictureOnWhite } from './lib/onWhite';
 import { newBoard, writeSceneText } from './api/board';
@@ -918,7 +920,8 @@ export default function App() {
   const [pictureNote, setPictureNote] = useState<string | null>(null);
   const [pictureDropHover, setPictureDropHover] = useState(false);
   /** Extra pictures for the next scene (the wider view, the place, the others around); endHere = finish exactly on it. */
-  const [sceneRefs, setSceneRefs] = useState<{ id: string; image: string; label: string; endHere: boolean }[]>([]);
+  const [sceneRefs, setSceneRefs] = useState<{ id: string; image: string; label: string; endHere: boolean; sizeGuide?: boolean }[]>([]);
+  const [sizePicture, setSizePicture] = useState(false);
   const [refsDropHover, setRefsDropHover] = useState(false);
   /** "Change a scene": pictures that show how a character should look (face, sweater …), up to 3, for that new version only. */
   const [correctionRefs, setCorrectionRefs] = useState<{ id: string; image: string; label: string }[]>([]);
@@ -1718,15 +1721,18 @@ export default function App() {
   /** The next scene's reference pictures (guides only) as request parts. */
   const sceneRefRequest = () => {
     const guides = sceneRefs.filter((r) => !r.endHere);
+    // A size picture is marked "(size guide)": the short text then tells Gemini to keep the sizes.
+    const labelOf = (r: (typeof sceneRefs)[number]) =>
+      r.sizeGuide ? `${r.label.trim() || 'The characters'} (size guide)` : r.label.trim() || 'The wider view of the scene';
     return {
       refs: guides.map((r, i) => ({
-        label: r.label.trim() || 'The wider view of the scene',
+        label: labelOf(r),
         filename: `scene_reference_${i + 1}.jpg`,
         category: 'scene_reference',
         imageBase64: r.image,
         mimeType: (r.image.match(/^data:([^;]+);/) || [])[1] || 'image/jpeg',
       })),
-      fields: guides.length ? { sceneReferenceLabels: guides.map((r) => r.label.trim() || 'The wider view of the scene') } : {},
+      fields: guides.length ? { sceneReferenceLabels: guides.map(labelOf) } : {},
     };
   };
   /** Card fields copied onto a new scene of the same story. */
@@ -1981,6 +1987,13 @@ export default function App() {
       );
       setPictureNote(null);
     });
+  };
+  /** The picture built in "Build a size picture" becomes a reference picture that carries the sizes. */
+  const addSizePictureAsRef = (image: string) => {
+    setSizePicture(false);
+    setSceneRefs((list) => (list.length >= 3 ? list : [...list, { id: `ref-${Date.now()}`, image, label: 'The characters', endHere: false, sizeGuide: true }]));
+    setRefNote('Size picture added. Gemini is told to keep these sizes between the characters. Change the text to say who they are, e.g. "Khalle and Tusse".');
+    setTimeout(() => document.querySelector('[data-scene-refs]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
   };
   const pasteSceneRefFromClipboard = async () => {
     try {
@@ -4480,13 +4493,18 @@ export default function App() {
                   <div key={r.id} className="flex gap-3 items-start border-t border-slate-800 pt-2.5">
                     <img src={r.image} alt="Reference picture" className="w-14 h-20 rounded-lg object-cover shrink-0" />
                     <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-                      <label className="sr-only" htmlFor={`ref-label-${r.id}`}>What the picture shows</label>
+                      {r.sizeGuide && (
+                        <span className="self-start px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-semibold text-emerald-200">
+                          Size picture · Gemini keeps these sizes
+                        </span>
+                      )}
+                      <label className="sr-only" htmlFor={`ref-label-${r.id}`}>{r.sizeGuide ? 'Who the picture shows' : 'What the picture shows'}</label>
                       <input
                         id={`ref-label-${r.id}`}
                         value={r.label}
                         maxLength={120}
                         onChange={(e) => setSceneRefs((list) => list.map((x) => (x.id === r.id ? { ...x, label: e.target.value } : x)))}
-                        placeholder="What it shows, e.g. the ring of rabbits under the tree"
+                        placeholder={r.sizeGuide ? 'Who it shows, e.g. Khalle and Tusse' : 'What it shows, e.g. the ring of rabbits under the tree'}
                         className="min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                       <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
@@ -4539,6 +4557,18 @@ export default function App() {
                     </button>
                   </div>
                 )}
+                <div className="flex flex-col gap-1 border-t border-slate-800 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setSizePicture(true)}
+                    className="self-start min-h-[36px] px-3 rounded-lg border border-emerald-500/50 bg-emerald-500/10 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/20 cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Scaling className="w-3.5 h-3.5" /> Build a size picture
+                  </button>
+                  <span className="text-xs text-slate-400">
+                    When one character must be much bigger than another: put them next to each other and drag them to size. Gemini follows the picture, not sizes written as text.
+                  </span>
+                </div>
               </div>
 
               {/* Talks without words: mouth and gestures as in speech, no voice (for a voice-over later) */}
@@ -6297,6 +6327,29 @@ export default function App() {
           onSend={(text) => {
             promptReview.resolve(text);
             setPromptReview(null);
+          }}
+        />
+      )}
+      {sizePicture && (
+        <SizePictureModal
+          aspectRatio={(currentStoryScenes[0]?.aspectRatio || aspectRatio) === '16:9' ? '16:9' : '9:16'}
+          grabVideoFrame={
+            currentVideo
+              ? () => {
+                  const at = videoRef.current ? videoRef.current.currentTime : currentVideo.trimStart ?? 0;
+                  videoRef.current?.pause();
+                  return grabFrame(currentVideo.videoUrl, at);
+                }
+              : undefined
+          }
+          canAddReference={sceneRefs.length < 3}
+          onClose={() => setSizePicture(false)}
+          onUseAsReference={addSizePictureAsRef}
+          onUseAsStart={(image) => {
+            setSizePicture(false);
+            void fetch(image)
+              .then((r) => r.blob())
+              .then((blob) => loadStartPicture(blob, 'chosen'));
           }}
         />
       )}

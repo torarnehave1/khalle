@@ -144,9 +144,11 @@ export async function downloadAlbumFile(url: string, maxBytes = Infinity): Promi
   }
 }
 
-export async function albumPictureAsDataUrl(url: string): Promise<string> {
+export async function albumPictureAsDataUrl(url: string, keepTransparency = false): Promise<string> {
   const res = await fetchRemoteImage(url, 30000);
-  return pictureOnWhite(await blobToDataUrl(await res.blob()));
+  const dataUrl = await blobToDataUrl(await res.blob());
+  // The size picture keeps a cut-out's transparency: it is put on white when the whole picture is made.
+  return keepTransparency ? dataUrl : pictureOnWhite(dataUrl);
 }
 
 export async function savePictureToAlbum(dataUrl: string, album: string, name: string): Promise<string> {

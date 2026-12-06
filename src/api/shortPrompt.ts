@@ -46,6 +46,13 @@ function pictureLine(img: ResolvedImage, n: number, body: any, main: string): st
     // A story board character, prop or place: "<name> (keep exactly this look)".
     const kept = what.match(/^(.*?)\s*\(keep exactly this look\)\s*$/i);
     if (kept) return `Picture ${n} shows ${kept[1] || 'a character'}: keep this exact look.`;
+    // A size picture built by the user: the characters placed next to each other at the sizes they must have.
+    const sized = what.match(/^(.*?)\s*\(size guide\)\s*$/i);
+    if (sized) {
+      const who = sized[1] || 'the characters';
+      const whoLower = /^(the|a|an) /i.test(who) ? who.charAt(0).toLowerCase() + who.slice(1) : who;
+      return `Picture ${n} shows ${whoLower} next to each other at their true sizes: keep exactly these size proportions between them for the whole video. Where they are and what they do comes from the first lines.`;
+    }
     const shown = /^(the|a|an) /i.test(what) ? what.charAt(0).toLowerCase() + what.slice(1) : what;
     return `Picture ${n} shows ${shown}. Use it for the place, the light and how the characters look; what they do comes from the first lines.`;
   }
