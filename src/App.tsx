@@ -95,7 +95,7 @@ import PromptReview, { type PromptReviewData } from './components/PromptReview';
 import { pictureOnWhite } from './lib/onWhite';
 import { newBoard, writeSceneText } from './api/board';
 import SceneAiHelper, { type SceneWish } from './components/SceneAiHelper';
-import ContinueStoryModal from './components/ContinueStoryModal';
+import ContinueStoryModal, { type ContinueSceneRef } from './components/ContinueStoryModal';
 import { useTrimmedPlayback } from './lib/trimPlayback';
 import { extensionChainSeconds, MAX_EXTENSION_CHAIN_SECONDS } from './lib/extensionChain';
 import { grabFrame, imageToDataUrl } from './lib/frameGrab';
@@ -847,7 +847,7 @@ export default function App() {
   /** "Continue" on a story card: the story whose window is open. */
   const [continueStoryId, setContinueStoryId] = useState<string | null>(null);
   /** Set by "Make Scene N" in that window; an effect starts the scene after the next render. */
-  const [continueRun, setContinueRun] = useState<{ lastId: string; text: string; seconds: number } | null>(null);
+  const [continueRun, setContinueRun] = useState<{ lastId: string; text: string; seconds: number; refs?: ContinueSceneRef[] } | null>(null);
   /** The "More options" panel in step 2 (camera, ideas, clothes, format, sound, Khalle's pictures). */
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   /** With a story open, the next scene from the left panel continues the last scene ('end') or starts from a picture. */
@@ -1718,9 +1718,9 @@ export default function App() {
       setErrorMessage(e?.message || 'The frame could not be read.');
     }
   };
-  /** The next scene's reference pictures (guides only) as request parts. */
-  const sceneRefRequest = () => {
-    const guides = sceneRefs.filter((r) => !r.endHere);
+  /** Reference pictures (guides only) as request parts. */
+  const buildSceneRefRequest = (list: typeof sceneRefs) => {
+    const guides = list.filter((r) => !r.endHere);
     // A size picture is marked "(size guide)": the short text then tells Gemini to keep the sizes.
     const labelOf = (r: (typeof sceneRefs)[number]) =>
       r.sizeGuide ? `${r.label.trim() || 'The characters'} (size guide)` : r.label.trim() || 'The wider view of the scene';
@@ -1735,6 +1735,7 @@ export default function App() {
       fields: guides.length ? { sceneReferenceLabels: guides.map(labelOf) } : {},
     };
   };
+  const sceneRefRequest = () => buildSceneRefRequest(sceneRefs);
   /** Card fields copied onto a new scene of the same story. */
   const castFieldsOf = (scene?: GeneratedVideo) =>
     scene?.castImage ? { castImage: scene.castImage, castDescription: scene.castDescription, castName: scene.castName } : {};
@@ -3110,15 +3111,21 @@ export default function App() {
     setContinueRun(null);
     const last = videoHistoryRef.current.find((v) => v.id === continueRun.lastId);
     if (!last) return;
+    const endRef = continueRun.refs?.find((r) => r.endHere);
+    if (endRef) {
+      void handleEndOnPicture(last, endRef.image);
+      return;
+    }
     void handleExtendScene(last, continueRun.text, {
       seconds: continueRun.seconds,
       season: last.season || selectedSeason,
       weather: last.weather || selectedWeather,
+      refs: continueRun.refs?.length ? buildSceneRefRequest(continueRun.refs) : undefined,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [continueRun]);
 
-  const makeContinueScene = (storyScenes: GeneratedVideo[], text: string, seconds: number) => {
+  const makeContinueScene = (storyScenes: GeneratedVideo[], text: string, seconds: number, refs: ContinueSceneRef[] = []) => {
     const last = storyScenes[storyScenes.length - 1];
     setContinueStoryId(null);
     if (typeof last.includeKhalle === 'boolean') setIncludeKhalle(last.includeKhalle);
@@ -3130,9 +3137,10 @@ export default function App() {
     setPrompt(text);
     setAutoCompose(false);
     setDuration(seconds >= 10 ? '10s' : '5s');
+    setSceneRefs(refs.map((r) => ({ ...r })));
     setView('make');
     window.scrollTo({ top: 0 });
-    setContinueRun({ lastId: last.id, text, seconds });
+    setContinueRun({ lastId: last.id, text, seconds, refs });
   };
 
   // When the board's scene is made: remember it on the board (and name a new story after the board).
@@ -6380,7 +6388,7 @@ export default function App() {
             aspectRatio={last.aspectRatio}
             ratePerSec={estimatedCost.ratePerSec}
             busy={isGenerating || isExtending}
-            onMake={(text, secs) => makeContinueScene(st.scenes, text, secs)}
+            onMake={(text, secs, refs) => makeContinueScene(st.scenes, text, secs, refs)}
             onClose={() => setContinueStoryId(null)}
           />
         );
